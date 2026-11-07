@@ -1091,6 +1091,9 @@ window.openOrderQuickModal = function(orderId) {
                         <button type="button" class="btn btn-primary" style="width:100%; background:linear-gradient(135deg, #f59e0b, #d97706); color:#000; font-weight:900; font-size:14px; padding:13px; border-radius:10px; box-shadow:0 4px 15px rgba(245,158,11,0.4);" onclick="closeModal('order-quick-modal'); window.markTakeawayReady('${ord._id}');">
                             🛍️ Mark Ready for Pickup & Notify Customer →
                         </button>
+                        <button type="button" class="btn btn-primary" style="width:100%; margin-top:8px; background:linear-gradient(135deg, #10b981, #059669); color:#000; font-weight:900; font-size:13px; padding:11px;" onclick="closeModal('order-quick-modal'); window.markOrderCompletedDirect('${ord._id}');">
+                            ✅ Already handed over? Mark Picked Up & Complete
+                        </button>
                         <button type="button" class="btn btn-outline" style="width:100%; margin-top:8px; border-color:#ef4444; color:#f87171; font-weight:800;" onclick="cancelOrderPrompt('${ord._id}')">Cancel before dispatch</button>
                     </div>
                 `;
@@ -1107,6 +1110,9 @@ window.openOrderQuickModal = function(orderId) {
                                 📦 Mark Dispatched
                             </button>
                         </div>
+                        <button type="button" class="btn btn-primary" style="width:100%; margin-top:8px; background:linear-gradient(135deg, #10b981, #059669); color:#000; font-weight:900; font-size:13px; padding:11px;" onclick="closeModal('order-quick-modal'); window.markOrderCompletedDirect('${ord._id}');">
+                            ✅ Already delivered? Mark Delivered & Complete
+                        </button>
                         <button type="button" class="btn btn-outline" style="width:100%; margin-top:10px; border-color:#ef4444; color:#f87171; font-weight:800;" onclick="cancelOrderPrompt('${ord._id}')">Cancel before rider starts delivery</button>
                     </div>
                 `;
@@ -2075,11 +2081,21 @@ window.directUpdateOrderStatus = async function(orderId, newStatus) {
         if (res.ok) {
             window.showAdminToast(`Order status updated to: ${newStatus.toUpperCase()}`, 'success');
             window.fetchAndRenderOrders();
+            return true;
         } else {
             window.showAdminToast('Failed to update order status', 'error');
+            return false;
         }
     } catch(e) {
         window.showAdminToast('Error updating status', 'error');
+        return false;
+    }
+};
+
+window.markOrderCompletedDirect = async function(orderId) {
+    const updated = await window.directUpdateOrderStatus(orderId, 'delivered');
+    if (updated && typeof window.sendCustomerDeliveredWhatsApp === 'function') {
+        window.sendCustomerDeliveredWhatsApp(orderId);
     }
 };
 
@@ -8794,6 +8810,17 @@ window.getAdminOrderDishOptions = function(dish) {
     const savedOptions = Array.isArray(dish?.options)
         ? dish.options.map(option => typeof option === 'string' ? { label: option, desc: '' } : option).filter(option => option?.label)
         : [];
+    const pricedVariants = Array.isArray(dish?.variants)
+        ? dish.variants.filter(variant => variant?.label && variant.isAvailable !== false).map(variant => {
+            const matchingOption = savedOptions.find(option => option.label === variant.label);
+            return {
+                label: variant.label,
+                desc: matchingOption?.desc || variant.description || '',
+                price: Number(variant.price)
+            };
+        }).filter(option => Number.isFinite(option.price) && option.price >= 0)
+        : [];
+    if (pricedVariants.length) return pricedVariants;
     if (savedOptions.length) return savedOptions;
     if (isThali) {
         return [
@@ -8826,9 +8853,9 @@ window.addAdminOrderItemWithOptions = function(id, name, price, encodedOptions) 
     if (titleEl) titleEl.textContent = name;
     if (subtitleEl) subtitleEl.textContent = String(name).toLowerCase().includes('thali') ? 'Choose your Thali combination' : 'Choose an option';
     container.innerHTML = options.map(option => `
-        <button type="button" onclick="window.addAdminOrderItem('${id}', '${String(name).replace(/'/g, "\\'")}', ${Number(price)}, '${String(option.label).replace(/'/g, "\\'")}'); window.closeModal('admin-order-options-modal');" style="display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; padding:13px 14px; margin-bottom:8px; text-align:left; color:#fff; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); border-radius:10px; cursor:pointer;">
+        <button type="button" onclick="window.addAdminOrderItem('${id}', '${String(name).replace(/'/g, "\\'")}', ${Number.isFinite(Number(option.price)) ? Number(option.price) : Number(price)}, '${String(option.label).replace(/'/g, "\\'")}'); window.closeModal('admin-order-options-modal');" style="display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; padding:13px 14px; margin-bottom:8px; text-align:left; color:#fff; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); border-radius:10px; cursor:pointer;">
             <span><strong style="display:block; font-size:13px;">${option.label}</strong>${option.desc ? `<small style="display:block; color:#94a3b8; margin-top:3px;">${option.desc}</small>` : ''}</span>
-            <i class="fas fa-chevron-right" style="color:#f97316;"></i>
+            <span style="display:flex; align-items:center; gap:8px; flex-shrink:0;">${Number.isFinite(Number(option.price)) ? `<strong style="font-size:12px; color:#fdba74;">₹${Number(option.price)}</strong>` : ''}<i class="fas fa-chevron-right" style="color:#f97316;"></i></span>
         </button>
     `).join('');
     window.openModal('admin-order-options-modal');
