@@ -4090,14 +4090,15 @@ function getMenuVariantsFromEditor() {
         }
         labels.add(normalizedLabel);
         const optionRow = row.dataset.optionRowId
-            ? document.querySelector(`#menu-options-list .menu-option-row[data-option-row-id="${row.dataset.option-row-id}"]`)
+            ? document.querySelector(`#menu-options-list .menu-option-row[data-option-row-id="${row.dataset.optionRowId}"]`)
             : null;
+        const optionDescription = optionRow?.querySelector('.menu-option-description')?.value?.trim();
         variants.push({
             label,
             price,
             isAvailable: row.querySelector('.menu-variant-stock').checked,
             image: row.dataset.variantImage || '',
-            description: optionRow?.querySelector('.menu-option-description').value.trim() || row.dataset.variantDescription || ''
+            description: optionDescription || row.dataset.variantDescription || ''
         });
     }
     return variants;
