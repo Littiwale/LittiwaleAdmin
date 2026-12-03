@@ -40,7 +40,8 @@ function ensureOrderPaymentColumns() {
              ADD COLUMN IF NOT EXISTS "discountHistory" JSONB NOT NULL DEFAULT '[]'::jsonb,
              ADD COLUMN IF NOT EXISTS "discountReason" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "dispatchedAt" TIMESTAMPTZ,
-             ADD COLUMN IF NOT EXISTS "estimatedTime" TEXT`
+             ADD COLUMN IF NOT EXISTS "estimatedTime" TEXT,
+             ADD COLUMN IF NOT EXISTS "customerEmail" TEXT NOT NULL DEFAULT ''`
         ).then(() => supabaseDb.query(
             `UPDATE orders
              SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
@@ -237,12 +238,7 @@ router.get(/^\/assets\/([^\/]+)\/(.+)$/, async (req, res) => {
     try {
         const bucket = req.params[0];
         const filePath = req.params[1];
-        if (!bucket || !filePath || !supabase) return res.status(404).send('Not found');
-
-        const { data, error } = await supabase.storage.from(bucket).download(filePath);
-        if (error || !data) {
-            return res.status(404).send('Asset not found');
-        }
+        if (!bucket || !filePath) return res.status(404).send('Not found');
 
         const ext = path.extname(filePath).toLowerCase();
         const mimeTypes = {
@@ -252,13 +248,38 @@ router.get(/^\/assets\/([^\/]+)\/(.+)$/, async (req, res) => {
             '.jpeg': 'image/jpeg',
             '.svg': 'image/svg+xml'
         };
-
         const contentType = mimeTypes[ext] || 'application/octet-stream';
+
+        let buffer = null;
+        if (supabase) {
+            const { data, error } = await supabase.storage.from(bucket).download(filePath);
+            if (!error && data) {
+                buffer = Buffer.from(await data.arrayBuffer());
+            }
+        }
+
+        // Direct Storage REST fallback (supports Node <22 where supabase realtime WebSocket check fails)
+        if (!buffer && SUPABASE_URL && SUPABASE_KEY) {
+            const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+            const storageUrl = `${SUPABASE_URL.replace(/\/+$/, '')}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
+            const storageRes = await fetch(storageUrl, {
+                headers: {
+                    'Authorization': `Bearer ${SUPABASE_KEY}`,
+                    'apikey': SUPABASE_KEY
+                }
+            });
+            if (storageRes.ok) {
+                buffer = Buffer.from(await storageRes.arrayBuffer());
+            }
+        }
+
+        if (!buffer) {
+            return res.status(404).send('Asset not found');
+        }
+
         res.setHeader('Content-Type', contentType);
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-
-        const arrayBuffer = await data.arrayBuffer();
-        res.send(Buffer.from(arrayBuffer));
+        res.send(buffer);
     } catch(err) {
         res.status(500).send('Error loading asset');
     }
@@ -593,6 +614,61 @@ router.delete('/categories/:id', checkPin, async (req, res) => {
 // ==========================================
 // MENU ROUTES (Supabase PostgreSQL + Storage)
 // ==========================================
+let bestsellersCache = null;
+let bestsellersCacheTime = 0;
+
+async function computeBestsellersList() {
+    const sbRes = await supabaseDb.query(
+        `SELECT items, status FROM orders WHERE LOWER(COALESCE(status, '')) != 'cancelled' ORDER BY id DESC`
+    );
+    const countsMap = {};
+    (sbRes.rows || []).forEach(row => {
+        const items = Array.isArray(row.items) ? row.items : (() => {
+            try { return JSON.parse(row.items || '[]'); } catch (e) { return []; }
+        })();
+        (items || []).forEach(it => {
+            const rawName = String(it?.name || '').trim();
+            if (!rawName) return;
+            let cleanedName = rawName;
+            while (/\([^()]*\)/.test(cleanedName)) {
+                cleanedName = cleanedName.replace(/\([^()]*\)/g, '');
+            }
+            cleanedName = cleanedName.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+            const norm = cleanedName.toLowerCase();
+            if (!norm) return;
+            const qty = Math.max(1, Number(it.quantity) || 1);
+            if (!countsMap[norm]) {
+                countsMap[norm] = { name: cleanedName, norm, qtySold: 0 };
+            }
+            countsMap[norm].qtySold += qty;
+        });
+    });
+
+    const sorted = Object.values(countsMap)
+        .sort((a, b) => b.qtySold - a.qtySold)
+        .slice(0, 30);
+    bestsellersCache = sorted;
+    bestsellersCacheTime = Date.now();
+    return sorted;
+}
+
+// Pre-warm bestsellers cache right after server boot
+setTimeout(() => { computeBestsellersList().catch(() => {}); }, 1500);
+
+router.get('/menu/bestsellers', async (req, res) => {
+    try {
+        res.setHeader('Cache-Control', 'public, max-age=120');
+        const now = Date.now();
+        if (bestsellersCache && (now - bestsellersCacheTime < 120000)) {
+            return res.json(bestsellersCache);
+        }
+        const sorted = await computeBestsellersList();
+        res.json(sorted);
+    } catch (err) {
+        res.json(bestsellersCache || []);
+    }
+});
+
 router.get('/menu', async (req, res) => {
     try {
         await ensureMenuVariantColumns();
@@ -2652,18 +2728,18 @@ router.post('/orders', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Delivery address is required' });
         }
 
+        const customerEmail = (payload.customer ? payload.customer.email : (payload.customerEmail || payload.email || '')).trim().toLowerCase();
+
         await supabaseDb.query(
-            `INSERT INTO orders (_id, "orderId", "customerName", "customerPhone", "customerAddress", items, total, "finalTotal", subtotal, "deliveryCharge", discount, "orderType", status, store, "paymentMethod", "paymentMode", "amountPaid", "amountDue", "paymentStatus", "deliveryNotes", notes, "createdAt")
-             VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 0, $16, 'pending', $17, $18, NOW())`,
+            `INSERT INTO orders (_id, "orderId", "customerName", "customerPhone", "customerEmail", "customerAddress", items, total, "finalTotal", subtotal, "deliveryCharge", discount, "orderType", status, store, "paymentMethod", "paymentMode", "amountPaid", "amountDue", "paymentStatus", "deliveryNotes", notes, "createdAt")
+             VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, $17, 'pending', $18, $19, NOW())`,
             [
-                orderId, customerName, customerPhone, customerAddress,
+                orderId, customerName, customerPhone, customerEmail, customerAddress,
                 JSON.stringify(payload.items || []), total, finalTotal, subtotal, deliveryCharge, discount,
                 orderType, payload.status || 'pending', store,
                 paymentMethod, payload.paymentMode === 'items' ? 'items' : 'full', finalTotal, notes, notes
             ]
         );
-
-        const customerEmail = payload.customer ? payload.customer.email : (payload.customerEmail || payload.email || '');
 
         console.log(`✅ Order "${orderId}" successfully placed in Supabase PostgreSQL!`);
         
