@@ -9229,6 +9229,43 @@ window.applyRoleBasedUI = function() {
     }
 };
 
+window.getAdminOrderPaymentBadge = function(ord) {
+    const payment = String(ord?.paymentMethod || 'COD').toUpperCase();
+    const details = typeof window.getStoredOrderPaymentDetails === 'function'
+        ? window.getStoredOrderPaymentDetails(ord)
+        : {
+            total: Math.max(0, Number(ord?.finalTotal || ord?.total || 0)),
+            paid: Math.max(0, Number(ord?.amountPaid || 0)),
+            due: Math.max(0, Number(ord?.finalTotal || ord?.total || 0) - Number(ord?.amountPaid || 0)),
+            status: String(ord?.paymentStatus || 'pending').toLowerCase()
+        };
+
+    if (payment === 'COD') {
+        if (details.status === 'paid') {
+            return { label: '💵 COD (Paid)', receiptTag: '💵 COD PAID', receiptLine: 'Cash on Delivery (Paid)', color: '#4ade80' };
+        }
+        return { label: '💵 COD', receiptTag: '💵 COD', receiptLine: 'Cash on Delivery (COD)', color: '#fbbf24' };
+    }
+
+    if (details.status === 'paid') {
+        return { label: '💳 Paid Online', receiptTag: '💳 PAID', receiptLine: 'Paid Online (Verified)', color: '#4ade80' };
+    }
+    if (details.status === 'partial') {
+        return {
+            label: `💳 Partial (₹${details.paid})`,
+            receiptTag: '💳 PARTIAL',
+            receiptLine: `UPI Partial (₹${details.paid} paid, ₹${details.due} due)`,
+            color: '#fbbf24'
+        };
+    }
+    return {
+        label: '⏳ UPI (Verify Payment)',
+        receiptTag: '⏳ UPI PENDING',
+        receiptLine: 'UPI (Payment Verification Pending)',
+        color: '#fb923c'
+    };
+};
+
 window.renderStaffLiveQueue = function() {
     const container = document.getElementById('staff-live-orders-container');
     if (!container) return;
@@ -9257,7 +9294,7 @@ window.renderStaffLiveQueue = function() {
         const status = String(ord.status || 'pending').toLowerCase();
         const isTakeaway = String(ord.orderType || '').toLowerCase() === 'takeaway';
         const grandTotal = Number(ord.finalTotal || ord.total || 0);
-        const payment = String(ord.paymentMethod || 'COD').toUpperCase();
+        const paymentBadge = window.getAdminOrderPaymentBadge(ord);
         const items = Array.isArray(ord.items) ? ord.items : [];
         const itemsSummary = items.map(it => `
             <span style="display:inline-flex; align-items:center; background:rgba(255,255,255,0.06); padding:3px 8px; border-radius:6px; font-size:12px; color:#f1f5f9; border:1px solid rgba(255,255,255,0.08);">
@@ -9308,8 +9345,8 @@ window.renderStaffLiveQueue = function() {
                     </div>
                     <div style="text-align:right;">
                         <div style="font-size:15px; font-weight:900; color:#fff;">₹${grandTotal}</div>
-                        <span style="font-size:11px; font-weight:700; color:${payment === 'COD' ? '#fbbf24' : '#4ade80'};">
-                            ${payment === 'COD' ? '💵 COD' : '💳 Paid Online'}
+                        <span style="font-size:11px; font-weight:700; color:${paymentBadge.color};">
+                            ${paymentBadge.label}
                         </span>
                     </div>
                 </div>
@@ -9392,7 +9429,7 @@ window.buildThermalReceiptHTML = function(order, isPrintIframe = false) {
     const deliveryCharge = isTakeaway ? 0 : Number(order.deliveryCharge || 0);
     const discount = Number(order.discount || 0);
     const grandTotal = Number(order.finalTotal || order.total || 0);
-    const payment = String(order.paymentMethod || 'COD').toUpperCase();
+    const paymentBadge = window.getAdminOrderPaymentBadge(order);
 
     const itemsHtml = items.map(it => `
         <div style="display:flex; justify-content:space-between; align-items:flex-start; font-size:12px; color:#000000 !important; font-weight:800; margin-bottom:6px;">
@@ -9428,7 +9465,7 @@ window.buildThermalReceiptHTML = function(order, isPrintIframe = false) {
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; font-weight:900; color:#000000 !important; margin-top:3px;">
                 <span>TYPE: ${isTakeaway ? 'TAKEAWAY (SELF PICKUP)' : 'HOME DELIVERY / KOT'}</span>
-                <span>${payment === 'COD' ? '💵 COD' : '💳 ONLINE'}</span>
+                <span>${paymentBadge.receiptTag}</span>
             </div>
 
             <div style="height:1px; border-bottom:1.5px dashed #000000; margin:9px 0;"></div>
@@ -9471,7 +9508,7 @@ window.buildThermalReceiptHTML = function(order, isPrintIframe = false) {
         <div style="font-size:11px; color:#000000 !important; line-height:1.45; background:#f4f4f5; padding:8px 10px; border-radius:6px; border:1px solid #000000; font-weight:800; margin:8px 0;">
             <div><strong>Deliver To:</strong> ${order.customerName || 'Customer'} (${cleanPhone ? '+91 ' + cleanPhone : 'N/A'})</div>
             ${!isTakeaway && order.customerAddress ? `<div><strong>Address:</strong> ${order.customerAddress}</div>` : (isTakeaway ? '<div><strong>Mode:</strong> Counter Self Pickup</div>' : '')}
-            <div><strong>Payment:</strong> ${payment === 'COD' ? 'Cash on Delivery (COD)' : 'Paid Online (UPI / Card)'}</div>
+            <div><strong>Payment:</strong> ${paymentBadge.receiptLine}</div>
             ${order.deliveryNotes || order.notes ? `<div style="margin-top:2px;"><strong>Note:</strong> ${order.deliveryNotes || order.notes}</div>` : ''}
         </div>
 
@@ -9662,7 +9699,7 @@ window.renderThermalStationOrdersList = function(ordersList = null) {
         const isTakeaway = String(ord.orderType || '').toLowerCase() === 'takeaway';
         const cleanPhone = String(ord.customerPhone || '').replace(/\D/g, '').slice(-10);
         const grandTotal = Number(ord.finalTotal || ord.total || 0);
-        const payment = String(ord.paymentMethod || 'COD').toUpperCase();
+        const paymentBadge = window.getAdminOrderPaymentBadge(ord);
         const status = String(ord.status || 'pending').toLowerCase();
         const items = Array.isArray(ord.items) ? ord.items : [];
         const itemsCount = items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
@@ -9906,7 +9943,7 @@ window.renderBillingTab = async function() {
         const isTakeaway = String(ord.orderType || '').toLowerCase() === 'takeaway';
         const cleanPhone = String(ord.customerPhone || '').replace(/\D/g, '').slice(-10);
         const grandTotal = Number(ord.finalTotal || ord.total || 0);
-        const payment = String(ord.paymentMethod || 'COD').toUpperCase();
+        const paymentBadge = window.getAdminOrderPaymentBadge(ord);
         const status = String(ord.status || 'pending').toLowerCase();
         const items = Array.isArray(ord.items) ? ord.items : [];
         const dateStr = ord.createdAt 
@@ -9963,8 +10000,8 @@ window.renderBillingTab = async function() {
                     </div>
                     <div style="text-align:right; flex-shrink:0;">
                         <div style="font-size:16px; font-weight:900; color:#fff;">₹${grandTotal}</div>
-                        <span style="font-size:11px; font-weight:700; color:${payment === 'COD' ? '#fbbf24' : '#4ade80'};">
-                            ${payment === 'COD' ? '💵 COD' : '💳 Paid Online'}
+                        <span style="font-size:11px; font-weight:700; color:${paymentBadge.color};">
+                            ${paymentBadge.label}
                         </span>
                     </div>
                 </div>

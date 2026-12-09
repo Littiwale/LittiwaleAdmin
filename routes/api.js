@@ -41,7 +41,12 @@ function ensureOrderPaymentColumns() {
              ADD COLUMN IF NOT EXISTS "discountReason" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "dispatchedAt" TIMESTAMPTZ,
              ADD COLUMN IF NOT EXISTS "estimatedTime" TEXT,
-             ADD COLUMN IF NOT EXISTS "customerEmail" TEXT NOT NULL DEFAULT ''`
+             ADD COLUMN IF NOT EXISTS "customerEmail" TEXT NOT NULL DEFAULT '',
+             ADD COLUMN IF NOT EXISTS "whatsappPhone" TEXT NOT NULL DEFAULT '',
+             ADD COLUMN IF NOT EXISTS "landmark" TEXT NOT NULL DEFAULT '',
+             ADD COLUMN IF NOT EXISTS "couponCode" TEXT NOT NULL DEFAULT '',
+             ADD COLUMN IF NOT EXISTS "gpsLink" TEXT NOT NULL DEFAULT '',
+             ADD COLUMN IF NOT EXISTS "deliveryLocation" TEXT NOT NULL DEFAULT 'cloud'`
         ).then(() => supabaseDb.query(
             `UPDATE orders
              SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
@@ -2491,6 +2496,15 @@ async function sendNewOrderResendEmail(ord) {
     try {
         const isTakeaway = String(ord.orderType || '').toLowerCase() === 'takeaway' || String(ord.orderType || '').toLowerCase() === 'pickup';
         const isCOD = String(ord.paymentMethod || '').toUpperCase() === 'COD';
+        const paymentStatus = String(ord.paymentStatus || 'pending').toLowerCase();
+        const paymentMode = String(ord.paymentMode || 'full').toLowerCase();
+        const paymentBadgeBg = isCOD ? '#fef3c7' : (paymentStatus === 'paid' ? '#dcfce7' : '#ffedd5');
+        const paymentBadgeColor = isCOD ? '#92400e' : (paymentStatus === 'paid' ? '#15803d' : '#c2410c');
+        const paymentBadgeText = isCOD
+            ? 'Cash on Delivery'
+            : (paymentStatus === 'paid'
+                ? 'Paid Online (Verified)'
+                : `UPI — Verification Pending${paymentMode === 'items' ? ' (Items Only)' : ''}`);
         const formattedDate = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
         const itemsList = Array.isArray(ord.items) ? ord.items : [];
         const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -2555,8 +2569,8 @@ async function sendNewOrderResendEmail(ord) {
                                         <span style="display:inline-block; background:${isTakeaway ? '#e0f2fe' : '#ffedd5'}; color:${isTakeaway ? '#0369a1' : '#c2410c'}; font-size:11px; font-weight:800; padding:4px 10px; border-radius:6px; text-transform:uppercase; margin-right:8px;">
                                             ${isTakeaway ? 'Takeaway (Self-Pickup)' : 'Home Delivery'}
                                         </span>
-                                        <span style="display:inline-block; background:${isCOD ? '#fef3c7' : '#dcfce7'}; color:${isCOD ? '#92400e' : '#15803d'}; font-size:11px; font-weight:800; padding:4px 10px; border-radius:6px; text-transform:uppercase;">
-                                            ${isCOD ? 'Cash on Delivery' : 'Paid Online'}
+                                        <span style="display:inline-block; background:${paymentBadgeBg}; color:${paymentBadgeColor}; font-size:11px; font-weight:800; padding:4px 10px; border-radius:6px; text-transform:uppercase;">
+                                            ${paymentBadgeText}
                                         </span>
                                     </td>
                                 </tr>
@@ -2579,7 +2593,8 @@ async function sendNewOrderResendEmail(ord) {
 
                                             <div style="margin-top:12px; padding-top:10px; border-top:1px dashed #cbd5e1; font-size:13px; color:#334155; line-height:1.4;">
                                                 <strong>Address:</strong> ${isTakeaway ? 'Counter Pickup at Littiwale Kitchen' : (ord.customerAddress || 'Barbil area')}
-                                                ${ord.landmark ? `<br><span style="color:#64748b; font-size:12px;">Landmark: ${ord.landmark}</span>` : ''}
+                                                ${ord.landmark ? `<br><span style="color:#64748b; font-size:12px;">Landmark: ${escapeHtml(ord.landmark)}</span>` : ''}
+                                                ${ord.gpsLink ? `<br><a href="${escapeHtml(ord.gpsLink)}" style="color:#2563eb; font-size:12px; font-weight:700;">📍 Open GPS Location</a>` : ''}
                                             </div>
 
                                             ${ord.notes ? `
@@ -2701,22 +2716,30 @@ async function sendNewOrderResendEmail(ord) {
 router.post('/orders', async (req, res) => {
     try {
         await ensureOrderPaymentColumns();
-        const payload = req.body;
+        const payload = req.body || {};
         const newOrderId = `LW-${Date.now().toString().slice(-6)}`;
-        const orderId = payload.orderId || newOrderId;
+        const orderId = String(payload.orderId || newOrderId).trim();
 
-        const customerName = payload.customer ? payload.customer.name : (payload.customerName || 'Customer');
-        const customerPhone = payload.customer ? payload.customer.phone : (payload.customerPhone || '');
+        const customerName = String(payload.customer ? payload.customer.name : (payload.customerName || 'Customer')).trim();
+        const customerPhone = String(payload.customer ? payload.customer.phone : (payload.customerPhone || '')).trim();
         let customerAddress = payload.customer ? payload.customer.address : (payload.customerAddress || payload.deliveryAddress || payload.address || '');
-        const total = Number(payload.finalTotal || payload.total || payload.subtotal || 0);
-        const subtotal = Number(payload.subtotal || total);
-        const finalTotal = total;
-        const deliveryCharge = Number(payload.deliveryCharge || 0);
-        const discount = Number(payload.discount || 0);
+        const items = Array.isArray(payload.items) ? payload.items : [];
+        const subtotal = Math.max(0, Number(payload.subtotal ?? payload.finalTotal ?? payload.total ?? 0) || 0);
+        const deliveryCharge = Math.max(0, Number(payload.deliveryCharge || 0) || 0);
+        const discount = Math.max(0, Math.min(subtotal + deliveryCharge, Number(payload.discount || 0) || 0));
+        const rawFinalTotal = payload.finalTotal !== undefined ? Number(payload.finalTotal) : (payload.total !== undefined ? Number(payload.total) : (subtotal + deliveryCharge - discount));
+        const finalTotal = Math.max(0, Number.isFinite(rawFinalTotal) ? rawFinalTotal : 0);
+        const total = finalTotal;
         const orderType = payload.orderType || 'delivery';
-        const notes = payload.deliveryNotes || payload.notes || '';
+        const notes = String(payload.deliveryNotes || payload.notes || '').trim();
         const paymentMethod = payload.paymentMethod || 'COD';
+        const paymentMode = payload.paymentMode === 'items' ? 'items' : 'full';
         const store = payload.store || 'cloud';
+        const deliveryLocation = payload.deliveryLocation || store || 'cloud';
+        const whatsappPhone = String(payload.whatsappPhone || '').trim();
+        const landmark = String(payload.landmark || '').trim();
+        const couponCode = String(payload.couponCode || '').trim().toUpperCase();
+        const gpsLink = String(payload.gpsLink || '').trim();
 
         // Reuse the customer's saved default address when checkout did not send one.
         if (orderType === 'delivery' && !String(customerAddress || '').trim() && customerPhone) {
@@ -2732,28 +2755,92 @@ router.post('/orders', async (req, res) => {
         }
 
         const customerEmail = (payload.customer ? payload.customer.email : (payload.customerEmail || payload.email || '')).trim().toLowerCase();
+        const cleanP = String(customerPhone || '').replace(/\D/g, '').slice(-10);
 
-        await supabaseDb.query(
-            `INSERT INTO orders (_id, "orderId", "customerName", "customerPhone", "customerEmail", "customerAddress", items, total, "finalTotal", subtotal, "deliveryCharge", discount, "orderType", status, store, "paymentMethod", "paymentMode", "amountPaid", "amountDue", "paymentStatus", "deliveryNotes", notes, "createdAt")
-             VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, $17, 'pending', $18, $19, NOW())`,
-            [
-                orderId, customerName, customerPhone, customerEmail, customerAddress,
-                JSON.stringify(payload.items || []), total, finalTotal, subtotal, deliveryCharge, discount,
-                orderType, payload.status || 'pending', store,
-                paymentMethod, payload.paymentMode === 'items' ? 'items' : 'full', finalTotal, notes, notes
-            ]
-        );
+        // Idempotent update if customer switches payment mode (Items <-> Full / COD) on an unpaid pending draft order
+        let updatedExistingOrder = false;
+        if (payload.updatePendingOrder && payload.orderId) {
+            const existingRes = await supabaseDb.query(
+                `SELECT id, "customerPhone", status, "amountPaid" FROM orders
+                 WHERE ("orderId"::text = $1::text OR _id::text = $1::text)
+                 LIMIT 1`,
+                [orderId]
+            );
+            const existingOrder = existingRes.rows?.[0];
+            if (existingOrder) {
+                const existingPhone = String(existingOrder.customerPhone || '').replace(/\D/g, '').slice(-10);
+                const samePhone = !cleanP || !existingPhone || cleanP === existingPhone;
+                const isUnpaidPending = String(existingOrder.status || '').toLowerCase() === 'pending' && Number(existingOrder.amountPaid || 0) === 0;
+                if (samePhone && isUnpaidPending) {
+                    await supabaseDb.query(
+                        `UPDATE orders
+                         SET "customerName" = $1,
+                             "customerPhone" = $2,
+                             "customerEmail" = $3,
+                             "customerAddress" = $4,
+                             "whatsappPhone" = $5,
+                             "landmark" = $6,
+                             "couponCode" = $7,
+                             "gpsLink" = $8,
+                             "deliveryLocation" = $9,
+                             items = $10,
+                             total = $11,
+                             "finalTotal" = $12,
+                             subtotal = $13,
+                             "deliveryCharge" = $14,
+                             discount = $15,
+                             "orderType" = $16,
+                             store = $17,
+                             "paymentMethod" = $18,
+                             "paymentMode" = $19,
+                             "amountDue" = $20,
+                             "deliveryNotes" = $21,
+                             notes = $22
+                         WHERE id = $23`,
+                        [
+                            customerName, customerPhone, customerEmail, customerAddress,
+                            whatsappPhone, landmark, couponCode, gpsLink, deliveryLocation,
+                            JSON.stringify(items), total, finalTotal, subtotal, deliveryCharge, discount,
+                            orderType, store, paymentMethod, paymentMode, finalTotal, notes, notes,
+                            existingOrder.id
+                        ]
+                    );
+                    updatedExistingOrder = true;
+                    console.log(`🔄 Updated existing pending order "${orderId}" (${paymentMethod} / ${paymentMode})`);
+                }
+            }
+        }
 
-        console.log(`✅ Order "${orderId}" successfully placed in Supabase PostgreSQL!`);
+        if (!updatedExistingOrder) {
+            const dupCheck = await supabaseDb.query(
+                `SELECT id FROM orders WHERE _id::text = $1::text OR "orderId"::text = $1::text LIMIT 1`,
+                [orderId]
+            );
+            if (dupCheck.rows && dupCheck.rows.length > 0) {
+                updatedExistingOrder = true;
+            } else {
+                await supabaseDb.query(
+                    `INSERT INTO orders (_id, "orderId", "customerName", "customerPhone", "customerEmail", "customerAddress", "whatsappPhone", "landmark", "couponCode", "gpsLink", "deliveryLocation", items, total, "finalTotal", subtotal, "deliveryCharge", discount, "orderType", status, store, "paymentMethod", "paymentMode", "amountPaid", "amountDue", "paymentStatus", "deliveryNotes", notes, "createdAt")
+                     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, $22, 'pending', $23, $24, NOW())`,
+                    [
+                        orderId, customerName, customerPhone, customerEmail, customerAddress,
+                        whatsappPhone, landmark, couponCode, gpsLink, deliveryLocation,
+                        JSON.stringify(items), total, finalTotal, subtotal, deliveryCharge, discount,
+                        orderType, payload.status || 'pending', store,
+                        paymentMethod, paymentMode, finalTotal, notes, notes
+                    ]
+                );
+                console.log(`✅ Order "${orderId}" successfully placed in Supabase PostgreSQL!`);
+            }
+        }
         
         // Automatic Customer Account Setup, Address Sync & Temporary PIN Generation
         let autoGeneratedTempPassword = generate4CharTempPassword();
         let custRecord = null;
         let customerAuthToken = null;
-        const cleanP = String(customerPhone || '').replace(/\D/g, '').slice(-10);
         const cleanEmail = (customerEmail || '').toLowerCase().trim();
-        const cleanWhatsapp = String(payload.whatsappPhone || cleanP || '').replace(/\D/g, '').slice(-10);
-        const cleanLandmark = String(payload.landmark || '').trim();
+        const cleanWhatsapp = String(whatsappPhone || cleanP || '').replace(/\D/g, '').slice(-10);
+        const cleanLandmark = landmark;
         const hasRealDeliveryAddr = (
             orderType === 'delivery' &&
             String(customerAddress || '').trim() &&
@@ -2847,13 +2934,17 @@ router.post('/orders', async (req, res) => {
             }
         }
 
-        // Trigger Resend email notification to Admin asynchronously (with details & temp password)
-        sendNewOrderResendEmail({
-            orderId, customerName, customerPhone, customerAddress, customerEmail,
-            items: payload.items || [], total, finalTotal, subtotal,
-            deliveryCharge, discount, orderType, notes, paymentMethod,
-            tempPassword: autoGeneratedTempPassword
-        }).catch(err => console.error("Async admin email error:", err));
+        // Trigger Resend email notification to Admin asynchronously only on initial order creation
+        if (!updatedExistingOrder) {
+            sendNewOrderResendEmail({
+                orderId, customerName, customerPhone, customerAddress, customerEmail,
+                whatsappPhone, landmark, gpsLink,
+                items, total, finalTotal, subtotal,
+                deliveryCharge, discount, orderType, notes, paymentMethod, paymentMode,
+                paymentStatus: 'pending',
+                tempPassword: autoGeneratedTempPassword
+            }).catch(err => console.error("Async admin email error:", err));
+        }
 
         // Note: Customer order confirmation email will be sent ONLY when Admin reviews & accepts the order in Admin Panel!
 
