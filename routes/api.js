@@ -839,7 +839,9 @@ router.delete('/menu/:id', checkPin, async (req, res) => {
 // ==========================================
 router.get('/announcements/public', async (req, res) => {
     try {
-        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         const sbRes = await supabaseDb.query('SELECT id, _id, title, description, "isAvailable", "createdAt" FROM announcements WHERE "isAvailable" = true ORDER BY id DESC');
         res.json(sbRes.rows || []);
     } catch (err) {
@@ -849,7 +851,9 @@ router.get('/announcements/public', async (req, res) => {
 
 router.get('/announcements', async (req, res) => {
     try {
-        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         const sbRes = await supabaseDb.query('SELECT * FROM announcements ORDER BY id DESC');
         const masked = (sbRes.rows || []).map(a => ({
             ...a,
