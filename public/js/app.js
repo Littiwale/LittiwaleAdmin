@@ -2897,6 +2897,202 @@ async function apiCall(endpoint, method = 'GET', body = null) {
     }
 }
 
+function ensureUploadProgressWidget() {
+    if (!document.getElementById('lw-upload-progress-styles')) {
+        const style = document.createElement('style');
+        style.id = 'lw-upload-progress-styles';
+        style.textContent = `
+            #lw-admin-upload-progress {
+                position: fixed;
+                bottom: 24px;
+                right: 24px;
+                width: min(360px, calc(100vw - 32px));
+                background: #141720;
+                border: 1.5px solid rgba(249, 115, 22, 0.55);
+                border-radius: 14px;
+                padding: 14px 16px;
+                box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+                z-index: 999999;
+                display: none;
+                color: #f8fafc;
+                font-family: inherit;
+            }
+            @media (max-width: 600px) {
+                #lw-admin-upload-progress {
+                    right: 50%;
+                    transform: translateX(50%);
+                    bottom: 18px;
+                }
+            }
+            .lw-up-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                margin-bottom: 10px;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            .lw-up-pct {
+                color: #fb923c;
+                font-variant-numeric: tabular-nums;
+                font-weight: 800;
+            }
+            .lw-up-track {
+                width: 100%;
+                height: 8px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.08);
+                overflow: hidden;
+            }
+            .lw-up-fill {
+                height: 100%;
+                width: 0%;
+                border-radius: 999px;
+                background: linear-gradient(90deg, #f97316, #fbbf24);
+                transition: width 0.18s ease, background 0.2s ease;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    let box = document.getElementById('lw-admin-upload-progress');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'lw-admin-upload-progress';
+        box.innerHTML = `
+            <div class="lw-up-header">
+                <span id="lw-up-label">Uploading...</span>
+                <span id="lw-up-pct" class="lw-up-pct">0%</span>
+            </div>
+            <div class="lw-up-track">
+                <div id="lw-up-fill" class="lw-up-fill"></div>
+            </div>
+        `;
+        document.body.appendChild(box);
+    }
+    return box;
+}
+
+let lwUploadHideTimer = null;
+window.showUploadProgress = function(percent, label = 'Uploading...', isError = false) {
+    if (lwUploadHideTimer) {
+        clearTimeout(lwUploadHideTimer);
+        lwUploadHideTimer = null;
+    }
+    const box = ensureUploadProgressWidget();
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const labelEl = document.getElementById('lw-up-label');
+    const pctEl = document.getElementById('lw-up-pct');
+    const fillEl = document.getElementById('lw-up-fill');
+
+    box.style.display = 'block';
+    box.style.borderColor = isError ? 'rgba(239, 68, 68, 0.7)' : (clamped >= 100 ? 'rgba(34, 197, 94, 0.7)' : 'rgba(249, 115, 22, 0.55)');
+    if (labelEl) labelEl.textContent = label;
+    if (pctEl) {
+        pctEl.textContent = isError ? 'Failed' : `${clamped}%`;
+        pctEl.style.color = isError ? '#f87171' : (clamped >= 100 ? '#4ade80' : '#fb923c');
+    }
+    if (fillEl) {
+        fillEl.style.width = `${clamped}%`;
+        fillEl.style.background = isError
+            ? '#ef4444'
+            : (clamped >= 100 ? 'linear-gradient(90deg, #22c55e, #4ade80)' : 'linear-gradient(90deg, #f97316, #fbbf24)');
+    }
+};
+
+window.hideUploadProgress = function(delayMs = 800) {
+    if (lwUploadHideTimer) clearTimeout(lwUploadHideTimer);
+    lwUploadHideTimer = setTimeout(() => {
+        const box = document.getElementById('lw-admin-upload-progress');
+        if (box) box.style.display = 'none';
+    }, delayMs);
+};
+
+async function apiCallWithProgress(endpoint, method = 'POST', body = null, options = {}) {
+    const label = options.label || 'Saving changes...';
+    const buttonEl = options.buttonEl || null;
+    const origBtnHtml = buttonEl ? buttonEl.innerHTML : null;
+    const origBtnDisabled = buttonEl ? buttonEl.disabled : false;
+
+    const setStep = (pct, msg) => {
+        window.showUploadProgress(pct, msg);
+        if (buttonEl) {
+            buttonEl.disabled = true;
+            buttonEl.textContent = `${msg} (${Math.round(pct)}%)`;
+        }
+    };
+
+    setStep(8, label);
+
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, `${API_URL}${endpoint}`, true);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        const activePin = (typeof authPin !== 'undefined' && authPin) ? authPin : (sessionStorage.getItem('adminPin') || localStorage.getItem('adminPin') || '');
+        const activeToken = (typeof authToken !== 'undefined' && authToken) ? authToken : (sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken') || '');
+        if (activePin) {
+            xhr.setRequestHeader('x-admin-pin', activePin);
+            xhr.setRequestHeader('x-pin', activePin);
+        }
+        if (activeToken) {
+            xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
+        }
+
+        if (xhr.upload) {
+            xhr.upload.onprogress = (e) => {
+                if (e.lengthComputable && e.total > 0) {
+                    const pct = Math.min(88, Math.max(10, Math.round((e.loaded / e.total) * 88)));
+                    setStep(pct, pct < 85 ? label : 'Processing on server...');
+                }
+            };
+            xhr.upload.onload = () => {
+                setStep(92, 'Saving to database...');
+            };
+        }
+
+        xhr.onload = () => {
+            if (buttonEl) {
+                buttonEl.disabled = origBtnDisabled;
+                buttonEl.innerHTML = origBtnHtml;
+            }
+            if (xhr.status === 401) {
+                window.showUploadProgress(100, 'Unauthorized', true);
+                window.hideUploadProgress(1600);
+                if (typeof logoutBtn !== 'undefined' && logoutBtn) logoutBtn.click();
+                return reject(new Error('Unauthorized'));
+            }
+            let parsed = {};
+            try {
+                parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+            } catch (e) {}
+
+            if (xhr.status >= 200 && xhr.status < 300) {
+                window.showUploadProgress(100, 'Completed!');
+                window.hideUploadProgress(900);
+                resolve(parsed);
+            } else {
+                const errMsg = parsed.error || parsed.message || `Request failed (${xhr.status})`;
+                window.showUploadProgress(100, errMsg, true);
+                window.hideUploadProgress(1800);
+                reject(new Error(errMsg));
+            }
+        };
+
+        xhr.onerror = () => {
+            if (buttonEl) {
+                buttonEl.disabled = origBtnDisabled;
+                buttonEl.innerHTML = origBtnHtml;
+            }
+            window.showUploadProgress(100, 'Network error during upload', true);
+            window.hideUploadProgress(1800);
+            reject(new Error('Network error during upload'));
+        };
+
+        xhr.send(body ? JSON.stringify(body) : null);
+    });
+}
+
 window.cachedAnnouncements = [];
 window.cachedCoupons = [];
 
@@ -3505,9 +3701,12 @@ document.getElementById('menu-image').addEventListener('change', async (e) => {
         previewDiv.style.display = 'block';
 
         try {
+            window.showUploadProgress(25, 'Compressing dish image...');
             // Compress image to max 800px width WebP
             const compressed = await compressImage(file, 800, 0.7);
             currentBase64Image = compressed;
+            window.showUploadProgress(100, 'Image ready to save');
+            window.hideUploadProgress(700);
             
             // Left Form Preview
             previewDiv.innerHTML = `<img src="${currentBase64Image}" style="width:100%; height:100%; object-fit:cover;">`;
@@ -3517,6 +3716,7 @@ document.getElementById('menu-image').addEventListener('change', async (e) => {
             document.getElementById('lw-preview-img').style.display = 'block';
             document.getElementById('lw-preview-placeholder').style.display = 'none';
         } catch(err) {
+            window.hideUploadProgress(300);
             // Fallback
             const reader = new FileReader();
             reader.onloadend = () => {
@@ -4120,27 +4320,34 @@ document.getElementById('menu-form').addEventListener('submit', async (e) => {
     const body = {
         name: document.getElementById('menu-name').value,
         category: document.getElementById('menu-category').value,
-        subcategory: document.getElementById('menu-subcategory').value,
+        subcategory: document.getElementById('menu-subcategory')?.value || '',
         price: variants.length ? Math.min(...variants.map(variant => variant.price)) : Number(enteredPrice),
-        description: document.getElementById('menu-desc').value,
-        variant: document.getElementById('menu-variant').value,
+        description: document.getElementById('menu-desc')?.value || '',
+        variant: document.getElementById('menu-variant')?.value || '',
         variants,
         options,
-        isAvailable: document.querySelector('input[name="menu-avail-input"]:checked').value === 'true',
-        dietaryPreference: document.querySelector('input[name="menu-diet"]:checked').value,
-        isSpicy: document.getElementById('menu-spicy').checked,
-        locationAvailability: document.querySelector('input[name="menu-location-avail"]:checked').value,
+        isAvailable: document.querySelector('input[name="menu-avail-input"]:checked')?.value === 'true',
+        dietaryPreference: document.querySelector('input[name="menu-diet"]:checked')?.value || 'veg',
+        isSpicy: Boolean(document.getElementById('menu-spicy')?.checked),
+        locationAvailability: document.querySelector('input[name="menu-location-avail"]:checked')?.value || 'both',
     };
     if (currentBase64Image) body.image = currentBase64Image;
 
-    if (id) {
-        await apiCall(`/menu/${id}`, 'PUT', body);
-    } else {
-        await apiCall('/menu', 'POST', body);
+    const submitBtn = e.target?.querySelector('button[type="submit"]') || null;
+    try {
+        if (id) {
+            await apiCallWithProgress(`/menu/${id}`, 'PUT', body, { label: 'Updating Dish...', buttonEl: submitBtn });
+            window.showAdminToast('Dish updated successfully!', 'success');
+        } else {
+            await apiCallWithProgress('/menu', 'POST', body, { label: 'Uploading New Dish...', buttonEl: submitBtn });
+            window.showAdminToast('New dish added successfully!', 'success');
+        }
+        closeModal('menu-modal');
+        loadMenu();
+    } catch (err) {
+        console.error(err);
+        window.showAdminToast(err.message || 'Failed to save menu item', 'error');
     }
-    
-    closeModal('menu-modal');
-    loadMenu();
 });
 
 window.editMenu = async function(id) {
@@ -4483,10 +4690,19 @@ document.getElementById('category-form').addEventListener('submit', async (e) =>
         parentId: document.getElementById('category-parent-id').value || ''
     };
 
-    if (id) {
-        await apiCall(`/categories/${id}`, 'PUT', body);
-    } else {
-        await apiCall('/categories', 'POST', body);
+    const submitBtn = e.target?.querySelector('button[type="submit"]') || null;
+    try {
+        if (id) {
+            await apiCallWithProgress(`/categories/${id}`, 'PUT', body, { label: 'Updating Category...', buttonEl: submitBtn });
+            window.showAdminToast('Category updated!', 'success');
+        } else {
+            await apiCallWithProgress('/categories', 'POST', body, { label: 'Saving Category...', buttonEl: submitBtn });
+            window.showAdminToast('Category added!', 'success');
+        }
+    } catch (err) {
+        console.error(err);
+        window.showAdminToast(err.message || 'Failed to save category', 'error');
+        return;
     }
     
     // Reset Form
@@ -4583,9 +4799,12 @@ document.getElementById('announcement-image').addEventListener('change', async (
         document.getElementById('announcement-image-placeholder').style.display = 'none';
 
         try {
+            window.showUploadProgress(25, 'Compressing banner image...');
             const compressed = await compressImage(file);
             currentAnnouncementImage = compressed;
             previewDiv.innerHTML = `<img src="${currentAnnouncementImage}" style="width:100%; height:100%; object-fit:cover;">`;
+            window.showUploadProgress(100, 'Banner compressed & ready');
+            window.hideUploadProgress(700);
 
             // Show size info
             const originalKB = Math.round(file.size / 1024);
@@ -4664,9 +4883,10 @@ async function loadAnnouncements() {
 
 document.getElementById('announcement-inline-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const title = document.getElementById('announcement-title').value.trim();
-    const link = document.getElementById('announcement-link').value.trim();
-    const expiry = document.getElementById('announcement-expiry').value;
+    const title = document.getElementById('announcement-title')?.value?.trim() || '';
+    const linkEl = document.getElementById('announcement-link');
+    const link = linkEl?.value?.trim() || '';
+    const expiry = document.getElementById('announcement-expiry')?.value || '';
 
     if (!title && !currentAnnouncementImage) {
         window.showAdminToast('Please provide a title or image for the announcement', 'error');
@@ -4682,22 +4902,29 @@ document.getElementById('announcement-inline-form')?.addEventListener('submit', 
         isActive: true
     };
 
+    const submitBtn = e.target?.querySelector('button[type="submit"]') || null;
     try {
-        await apiCall('/announcements', 'POST', payload);
+        await apiCallWithProgress('/announcements', 'POST', payload, { label: 'Uploading Banner...', buttonEl: submitBtn });
         window.showAdminToast('Announcement published successfully!', 'success');
         
         // Reset form
-        document.getElementById('announcement-title').value = '';
-        document.getElementById('announcement-link').value = '';
-        document.getElementById('announcement-expiry').value = '';
+        const titleEl = document.getElementById('announcement-title');
+        if (titleEl) titleEl.value = '';
+        if (linkEl) linkEl.value = '';
+        const expiryEl = document.getElementById('announcement-expiry');
+        if (expiryEl) expiryEl.value = '';
         currentAnnouncementImage = '';
-        document.getElementById('announcement-image-preview').style.display = 'none';
-        document.getElementById('announcement-image-placeholder').style.display = 'block';
+        const previewEl = document.getElementById('announcement-image-preview');
+        if (previewEl) previewEl.style.display = 'none';
+        const placeholderEl = document.getElementById('announcement-image-placeholder');
+        if (placeholderEl) placeholderEl.style.display = 'block';
+        const fileEl = document.getElementById('announcement-image');
+        if (fileEl) fileEl.value = '';
 
         loadAnnouncements();
     } catch (err) {
         console.error(err);
-        window.showAdminToast('Failed to save announcement', 'error');
+        window.showAdminToast(err.message || 'Failed to save announcement', 'error');
     }
 });
 
@@ -4847,12 +5074,13 @@ window.handleSaveCoupon = async function(e) {
         isActive
     };
 
+    const submitBtn = document.querySelector('#coupon-modal button[type="submit"]') || null;
     try {
         if (id) {
-            await apiCall(`/coupons/${id}`, 'PUT', payload);
+            await apiCallWithProgress(`/coupons/${id}`, 'PUT', payload, { label: 'Updating Coupon...', buttonEl: submitBtn });
             window.showAdminToast(`Coupon "${code}" updated successfully!`, 'success');
         } else {
-            await apiCall('/coupons', 'POST', payload);
+            await apiCallWithProgress('/coupons', 'POST', payload, { label: 'Creating Coupon...', buttonEl: submitBtn });
             window.showAdminToast(`Coupon "${code}" created successfully!`, 'success');
         }
         
@@ -4860,7 +5088,7 @@ window.handleSaveCoupon = async function(e) {
         await loadCoupons();
     } catch(err) {
         console.error(err);
-        window.showAdminToast('Failed to save coupon', 'error');
+        window.showAdminToast(err.message || 'Failed to save coupon', 'error');
     }
 };
 
@@ -5054,13 +5282,14 @@ document.getElementById('schedule-form').addEventListener('submit', async (e) =>
         };
     });
     
+    const submitBtn = e.target?.querySelector('button[type="submit"]') || null;
     try {
-        await apiCall(`/settings/${storeId}`, 'PUT', { schedule: newSchedule });
+        await apiCallWithProgress(`/settings/${storeId}`, 'PUT', { schedule: newSchedule }, { label: 'Saving Opening Hours...', buttonEl: submitBtn });
         closeModal('schedule-modal');
         window.showAdminToast('Weekly Schedule Saved & Synced!', "success");
         loadStoreSettings();
     } catch (err) {
-        window.showAdminToast('Error saving schedule', "error");
+        window.showAdminToast(err.message || 'Error saving schedule', "error");
     }
 });
 
@@ -5603,28 +5832,16 @@ window.saveReelCms = async function(event) {
 
     const payload = { title, badge, link, image };
     const method = id ? 'PUT' : 'POST';
-    const url = id ? `${API_URL}/reels/${id}` : `${API_URL}/reels`;
+    const endpoint = id ? `/reels/${id}` : '/reels';
+    const submitBtn = event?.submitter || document.querySelector('#reel-modal button[type="submit"]') || null;
 
     try {
-        const res = await fetch(url, {
-            method: method,
-            headers: {
-                'Content-Type': 'application/json',
-                'x-admin-pin': authPin,
-                'x-pin': authPin
-            },
-            body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-            window.showAdminToast(id ? 'Reel updated successfully!' : 'New Reel added!', 'success');
-            window.closeModal('reel-modal');
-            fetchReels();
-        } else {
-            window.showAdminToast('Failed to save reel. Invalid PIN.', 'error');
-        }
+        await apiCallWithProgress(endpoint, method, payload, { label: id ? 'Updating Reel...' : 'Uploading Reel...', buttonEl: submitBtn });
+        window.showAdminToast(id ? 'Reel updated successfully!' : 'New Reel added!', 'success');
+        window.closeModal('reel-modal');
+        fetchReels();
     } catch(err) {
-        window.showAdminToast('Error saving reel', 'error');
+        window.showAdminToast(err.message || 'Error saving reel', 'error');
     }
 };
 
@@ -6216,39 +6433,18 @@ window.saveDealCms = async function(event) {
         isAvailable: true
     };
 
+    const submitBtn = event?.submitter || document.querySelector('#deal-modal button[type="submit"]') || null;
     try {
-        let res;
         if (id) {
-            res = await fetch(`${API_URL}/menu/${id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-admin-pin': authPin,
-                    'x-pin': authPin
-                },
-                body: JSON.stringify(payload)
-            });
+            await apiCallWithProgress(`/menu/${id}`, 'PUT', payload, { label: 'Updating Deal Combo...', buttonEl: submitBtn });
         } else {
-            res = await fetch(`${API_URL}/menu`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-admin-pin': authPin,
-                    'x-pin': authPin
-                },
-                body: JSON.stringify(payload)
-            });
+            await apiCallWithProgress('/menu', 'POST', payload, { label: 'Uploading Deal Combo...', buttonEl: submitBtn });
         }
-
-        if (res.ok) {
-            window.showAdminToast(id ? 'Deal combo saved successfully!' : 'New Deal added successfully!', 'success');
-            window.closeDealModal();
-            fetchCmsDeals();
-        } else {
-            window.showAdminToast('Failed to save deal. Invalid PIN.', 'error');
-        }
+        window.showAdminToast(id ? 'Deal combo saved successfully!' : 'New Deal added successfully!', 'success');
+        window.closeDealModal();
+        fetchCmsDeals();
     } catch(e) {
-        window.showAdminToast('Error saving deal', 'error');
+        window.showAdminToast(e.message || 'Error saving deal', 'error');
     }
 };
 
@@ -6451,28 +6647,16 @@ window.saveHeroCms = async function(event) {
     if (currentHeroImageBase64) payload.heroImage = currentHeroImageBase64;
     if (currentAboutImageBase64) payload.aboutImage = currentAboutImageBase64;
 
+    const submitBtn = event?.submitter || document.querySelector('button[onclick*="saveHeroCms"]') || null;
     try {
-        const res = await fetch(`${API_URL}/settings/cloud`, {
-            method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-admin-pin': authPin,
-                'x-pin': authPin
-            },
-            body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-            window.showAdminToast('Website CMS Content, Dabba Plans & Images saved successfully!', 'success');
-            currentLogoImageBase64 = '';
-            currentHeroImageBase64 = '';
-            currentAboutImageBase64 = '';
-            loadHeroCmsSettings();
-        } else {
-            window.showAdminToast('Failed to save Hero CMS settings.', 'error');
-        }
+        await apiCallWithProgress('/settings/cloud', 'PUT', payload, { label: 'Uploading Website CMS & Images...', buttonEl: submitBtn });
+        window.showAdminToast('Website CMS Content, Dabba Plans & Images saved successfully!', 'success');
+        currentLogoImageBase64 = '';
+        currentHeroImageBase64 = '';
+        currentAboutImageBase64 = '';
+        loadHeroCmsSettings();
     } catch(e) {
-        window.showAdminToast('Error saving Hero CMS settings', 'error');
+        window.showAdminToast(e.message || 'Error saving Hero CMS settings', 'error');
     }
 };
 
@@ -6586,28 +6770,15 @@ window.saveDeliveryPricing = async function() {
     const estTime = document.getElementById('setting-delivery-est-time')?.value || '25-35 mins';
 
     try {
-        const res = await fetch(`${API_URL}/settings/cloud`, {
-            method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-admin-pin': authPin,
-                'x-pin': authPin
-            },
-            body: JSON.stringify({ 
-                deliveryRateKm: rate, 
-                deliveryRate: rate, 
-                deliveryEstTime: estTime 
-            })
-        });
-
-        if (res.ok) {
-            window.showAdminToast(`✅ Delivery rate saved: ₹${rate} / KM`, 'success', 'Delivery Pricing Updated');
-            loadStoreSettings();
-        } else {
-            window.showAdminToast('Failed to save delivery pricing. Please check PIN.', 'error');
-        }
+        await apiCallWithProgress('/settings/cloud', 'PUT', {
+            deliveryRateKm: rate,
+            deliveryRate: rate,
+            deliveryEstTime: estTime
+        }, { label: 'Saving Delivery Pricing...' });
+        window.showAdminToast(`✅ Delivery rate saved: ₹${rate} / KM`, 'success', 'Delivery Pricing Updated');
+        loadStoreSettings();
     } catch(e) {
-        window.showAdminToast('Error saving delivery pricing', 'error');
+        window.showAdminToast(e.message || 'Error saving delivery pricing', 'error');
     }
 };
 
@@ -6659,25 +6830,13 @@ window.saveSeoSettings = async function(event) {
         seoKeywords: document.getElementById('seo-input-keywords')?.value
     };
 
+    const submitBtn = event?.submitter || document.querySelector('button[onclick*="saveSeoSettings"]') || null;
     try {
-        const res = await fetch(`${API_URL}/settings/cloud`, {
-            method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-admin-pin': authPin,
-                'x-pin': authPin
-            },
-            body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-            window.showAdminToast('✅ SEO Meta Tags saved & live on Google crawler endpoint!', 'success');
-            window.loadSeoSettings();
-        } else {
-            window.showAdminToast('Failed to save SEO settings. Please check PIN.', 'error');
-        }
+        await apiCallWithProgress('/settings/cloud', 'PUT', payload, { label: 'Saving SEO Meta Tags...', buttonEl: submitBtn });
+        window.showAdminToast('✅ SEO Meta Tags saved & live on Google crawler endpoint!', 'success');
+        window.loadSeoSettings();
     } catch(e) {
-        window.showAdminToast('Error saving SEO settings', 'error');
+        window.showAdminToast(e.message || 'Error saving SEO Meta Tags', 'error');
     }
 };
 
