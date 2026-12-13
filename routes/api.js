@@ -104,7 +104,7 @@ function safeRider(rider) {
 
 // Upload base64 image buffer to Supabase bucket and return clean masked proxy URL
 async function uploadBase64ToSupabase(base64Str, bucket = 'menu', folder = '') {
-    if (!supabase || !base64Str || typeof base64Str !== 'string' || !base64Str.startsWith('data:image/')) {
+    if (!base64Str || typeof base64Str !== 'string' || !base64Str.startsWith('data:image/')) {
         return base64Str;
     }
     try {
@@ -117,17 +117,38 @@ async function uploadBase64ToSupabase(base64Str, bucket = 'menu', folder = '') {
         const cleanFolder = toSlug(folder);
         const fileName = cleanFolder ? `${cleanFolder}/${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${ext}` : `${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${ext}`;
 
-        const { error } = await supabase.storage
-            .from(bucket)
-            .upload(fileName, buffer, { contentType, upsert: true });
+        if (supabase) {
+            const { error } = await supabase.storage
+                .from(bucket)
+                .upload(fileName, buffer, { contentType, upsert: true });
 
-        if (error) {
+            if (!error) {
+                console.log(`✅ Asset successfully uploaded to Supabase Bucket "${bucket}/${fileName}"!`);
+                return `/api/assets/${bucket}/${fileName}`;
+            }
             console.error(`Supabase upload error into bucket "${bucket}":`, error.message);
-            return base64Str;
         }
 
-        console.log(`✅ Asset successfully uploaded to Supabase Bucket "${bucket}/${fileName}"!`);
-        return `/api/assets/${bucket}/${fileName}`;
+        if (SUPABASE_URL && SUPABASE_KEY) {
+            const encodedPath = fileName.split('/').map(encodeURIComponent).join('/');
+            const uploadUrl = `${SUPABASE_URL.replace(/\/+$/, '')}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
+            const restRes = await fetch(uploadUrl, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${SUPABASE_KEY}`,
+                    'apikey': SUPABASE_KEY,
+                    'Content-Type': contentType,
+                    'x-upsert': 'true'
+                },
+                body: buffer
+            });
+            if (restRes.ok) {
+                console.log(`✅ Asset uploaded via Storage REST into "${bucket}/${fileName}"!`);
+                return `/api/assets/${bucket}/${fileName}`;
+            }
+        }
+
+        return base64Str;
     } catch(e) {
         console.error('Error uploading to Supabase Storage:', e.message);
         return base64Str;
