@@ -2870,8 +2870,8 @@ router.post('/orders', async (req, res) => {
                 const offerRes = await supabaseDb.query(`SELECT "festiveOffer" FROM store_settings WHERE "storeId" = 'cloud' LIMIT 1`);
                 const rawOffer = offerRes.rows?.[0]?.festiveOffer;
                 const festiveOffer = rawOffer ? normalizeFestiveOffer(rawOffer) : null;
-                const netFoodSubtotal = Math.max(0, subtotal - Math.min(subtotal, discount));
-                const unlockedGift = getUnlockedFestiveGift(netFoodSubtotal, festiveOffer);
+                const rawFoodSubtotal = Math.max(0, subtotal);
+                const unlockedGift = getUnlockedFestiveGift(rawFoodSubtotal, festiveOffer);
                 if (unlockedGift) {
                     items.push({
                         id: `festive-gift-${unlockedGift.minAmount}`,
