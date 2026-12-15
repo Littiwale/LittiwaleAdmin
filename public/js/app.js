@@ -101,6 +101,9 @@ window.formatAdminOrderItemRow = function(it) {
     `;
 };
 
+window.CLOUD_KITCHEN_PICKUP_ADDRESS = 'Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil, Odisha 758035';
+window.CLOUD_KITCHEN_MAP_URL = 'https://maps.google.com/maps?q=22.1152751,85.3871145';
+
 window.formatAdminWaOrderItem = function(it) {
     const qty = it.quantity || 1;
     const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
@@ -1766,7 +1769,7 @@ window.confirmQuickOrder = async function(orderId) {
 
             const orderTypeHeader = isTakeaway ? '*🛍️ TAKEAWAY ORDER CONFIRMED — LITTIWALE BARBIL*' : '*✅ ORDER CONFIRMED — LITTIWALE BARBIL*';
             const locationInfo = isTakeaway 
-                ? `*📍 Pickup Location:* Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil\n*⏱️ Ready for Pickup in:* ${estTime}` 
+                ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}\n*⏱️ Ready for Pickup in:* ${estTime}` 
                 : `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'ADDRESS NOT PROVIDED - CALL CUSTOMER BEFORE DISPATCH'}\n*⏱️ Estimated Delivery:* ${estTime}`;
 
             const paymentDetails = window.getStoredOrderPaymentDetails({ ...order, finalTotal, total: finalTotal });
@@ -7286,7 +7289,7 @@ window.confirmOrderAndWhatsApp = async function() {
 
             const orderTypeHeader = isTakeaway ? '*🛍️ TAKEAWAY ORDER CONFIRMED — LITTIWALE BARBIL*' : '*✅ ORDER CONFIRMED — LITTIWALE BARBIL*';
             const locationInfo = isTakeaway 
-                ? `*📍 Pickup Counter:* Littiwale Counter, Near Barbil Court, Rabisons Mall\n*⏱️ Ready for Pickup in:* ${estTime}` 
+                ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}\n*⏱️ Ready for Pickup in:* ${estTime}` 
                 : `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'ADDRESS NOT PROVIDED - CALL CUSTOMER BEFORE DISPATCH'}\n*⏱️ Estimated Delivery:* ${estTime}`;
 
             const baseUrl = typeof window.getFrontendBaseUrl === 'function' ? window.getFrontendBaseUrl() : 'https://littiwale.co.in';
@@ -8067,7 +8070,8 @@ window.sendTakeawayReadyWhatsApp = function(orderId) {
     const msg = `🛍️ *YOUR ORDER IS READY FOR PICKUP! — LITTIWALE BARBIL*\n\n` +
                 `Hi *${custName}*,\n` +
                 `Your order *#${shortId}* has been freshly packed, hot and ready for collection! 🍱🔥\n\n` +
-                `*📍 Pickup Location:* Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil\n` +
+                `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n` +
+                `*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}\n` +
                 `*💰 Amount to Pay at Counter:* ${paymentText}\n\n` +
                 `*🔴 View Order Slip:* ${trackingLink}\n\n` +
                 `Please visit our cloud kitchen and share your Order ID (*#${shortId}*) to collect your hot meal. Thank you! ❤️\n` +
@@ -8273,7 +8277,7 @@ window.executeWhatsAppAction = function(actionType) {
     if (actionType === 'confirmed') {
         const orderTypeHeader = isTakeaway ? '*🛍️ TAKEAWAY ORDER CONFIRMED — LITTIWALE BARBIL*' : '*✅ ORDER CONFIRMED — LITTIWALE BARBIL*';
         const locationInfo = isTakeaway 
-            ? `*📍 Pickup Location:* Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil\n*⏱️ Ready for Pickup in:* ${estTime}` 
+            ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}\n*⏱️ Ready for Pickup in:* ${estTime}` 
             : `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'ADDRESS NOT PROVIDED - CALL CUSTOMER BEFORE DISPATCH'}\n*⏱️ Estimated Delivery:* ${estTime}`;
 
             const payment = window.getStoredOrderPaymentDetails(order);
@@ -8787,6 +8791,11 @@ window.openCreateOrderModal = async function() {
         console.warn('Failed to refresh menu for order modal; using cached menu:', e);
     }
 
+    // Ensure store settings (for live Festive Offer tiers) are loaded before billing preview
+    if ((!Array.isArray(cachedStoreSettings) || !cachedStoreSettings.length) && typeof loadStoreSettings === 'function') {
+        try { await loadStoreSettings(); } catch(e) {}
+    }
+
     // Populate initial dishes list (first 15 dishes)
     window.renderAdminOrderDishResults(window.cachedMenuItems || []);
     window.renderAdminOrderSelectedItems();
@@ -9290,6 +9299,150 @@ window.recalcAdminOrderBill = function() {
 
     if (subtotalEl) subtotalEl.textContent = `₹${subtotal}`;
     if (grandTotalEl) grandTotalEl.textContent = `₹${grandTotal}`;
+
+    // Render live Festive Free-Gift preview & next-tier nudge in Create Order modal
+    const festiveBox = document.getElementById('admin-create-order-festive-box');
+    if (festiveBox) {
+        const cloudSetting = (Array.isArray(cachedStoreSettings) ? cachedStoreSettings.find(s => s.storeId === 'cloud') : null) || {};
+        const offer = cloudSetting.festiveOffer;
+        if (!offer || offer.isActive === false || !Array.isArray(offer.tiers) || offer.tiers.length === 0) {
+            festiveBox.style.display = 'none';
+            festiveBox.innerHTML = '';
+        } else {
+            const sortedTiers = [...offer.tiers].filter(t => Number(t.minAmount) > 0 && t.giftName).sort((a, b) => Number(a.minAmount) - Number(b.minAmount));
+            let unlocked = null;
+            let nextTier = null;
+            for (const t of sortedTiers) {
+                if (subtotal >= Number(t.minAmount)) unlocked = t;
+                else { nextTier = t; break; }
+            }
+            festiveBox.style.display = 'block';
+            const nextHint = nextTier
+                ? `<div style="font-size:11.5px; color:#fbbf24; margin-top:4px;">💡 Add <strong>₹${Math.max(0, Math.ceil(Number(nextTier.minAmount) - subtotal))}</strong> more to unlock <strong>FREE ${nextTier.giftName}</strong></div>`
+                : '';
+            if (unlocked) {
+                festiveBox.innerHTML = `
+                    <div style="background:rgba(34,197,94,0.12); border:1px solid rgba(74,222,128,0.45); border-radius:10px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                        <div style="display:flex; align-items:center; gap:9px;">
+                            ${unlocked.image ? `<img src="${unlocked.image}" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;border:1px solid #4ade80;">` : `<span style="font-size:20px;">🎁</span>`}
+                            <div>
+                                <div style="font-size:12.5px; font-weight:800; color:#4ade80;">🎁 FREE ${unlocked.giftName} (Auto-Added)</div>
+                                <div style="font-size:11px; color:#cbd5e1;">${offer.title || 'Festive Treats'} • Unlocked on ₹${unlocked.minAmount}+</div>
+                                ${nextHint}
+                            </div>
+                        </div>
+                        <span style="font-size:12px; font-weight:900; color:#4ade80;">FREE</span>
+                    </div>
+                `;
+            } else if (nextTier) {
+                festiveBox.innerHTML = `
+                    <div style="background:rgba(249,115,22,0.1); border:1px dashed rgba(249,115,22,0.4); border-radius:10px; padding:8px 12px; font-size:12px; color:#fed7aa;">
+                        🎁 <strong>${offer.title || 'Festive Treats'}:</strong> Add <strong>₹${Math.max(0, Math.ceil(Number(nextTier.minAmount) - subtotal))}</strong> more food value to auto-unlock <strong>FREE ${nextTier.giftName}</strong>!
+                    </div>
+                `;
+            } else {
+                festiveBox.style.display = 'none';
+                festiveBox.innerHTML = '';
+            }
+        }
+    }
+};
+
+window.showAdminOrderCreatedShareModal = function(resData, orderMeta) {
+    let modal = document.getElementById('admin-order-created-share-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'admin-order-created-share-modal';
+        modal.className = 'modal hidden';
+        modal.style.zIndex = '99999';
+        modal.innerHTML = `
+            <div class="modal-content" style="max-width:460px; padding:22px; background:#141720; border:1.5px solid rgba(34,197,94,0.45); border-radius:16px; color:#fff;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:#4ade80;" id="aocs-title">✅ Order Created!</h3>
+                    <button type="button" class="modal-close-btn" onclick="window.closeModal('admin-order-created-share-modal')">✕</button>
+                </div>
+                <div id="aocs-body" style="font-size:13px; color:#cbd5e1; line-height:1.5; margin-bottom:16px;"></div>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <button type="button" id="aocs-wa-btn" class="btn btn-primary" style="width:100%; background:#16a34a; border:none; font-weight:800; padding:12px;">
+                        📲 Send Order Details on WhatsApp
+                    </button>
+                    <button type="button" class="btn btn-secondary" style="width:100%;" onclick="window.closeModal('admin-order-created-share-modal')">
+                        Done / Close
+                    </button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const orderId = resData.orderId || resData._id || resData.id || 'LW-New';
+    const shortId = String(orderId).slice(-6).toUpperCase();
+    const isNewCust = Boolean(resData.isNewCustomer);
+    const pin = String(resData.tempPassword || '').trim();
+    const cleanPhone = String(orderMeta.phone || '').replace(/\D/g, '').slice(-10);
+    const isTakeaway = orderMeta.orderType === 'takeaway';
+    const finalItems = Array.isArray(resData.items) && resData.items.length ? resData.items : orderMeta.items;
+    const freeGifts = finalItems.filter(it => it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
+
+    const baseUrl = typeof window.getFrontendBaseUrl === 'function' ? window.getFrontendBaseUrl() : 'https://littiwale.co.in';
+    const trackingLink = `${baseUrl}/track.html?id=${encodeURIComponent(orderId)}`;
+    const loginLink = `${baseUrl}/login.html`;
+
+    const titleEl = document.getElementById('aocs-title');
+    if (titleEl) titleEl.textContent = `✅ Order #${shortId} Created!`;
+
+    const bodyEl = document.getElementById('aocs-body');
+    if (bodyEl) {
+        bodyEl.innerHTML = `
+            <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px; margin-bottom:10px;">
+                <div><strong>Customer:</strong> ${window.escapeAdminOrderHtml(orderMeta.name)} (+91 ${cleanPhone})</div>
+                <div><strong>Mode:</strong> ${isTakeaway ? '🛍️ Self Pickup (Cloud Kitchen)' : '🚚 Home Delivery'} • <strong>Total:</strong> ₹${orderMeta.grandTotal}</div>
+                ${freeGifts.length > 0 ? `<div style="margin-top:6px; color:#4ade80; font-weight:800;">🎁 Free Gift Added: ${freeGifts.map(g => window.escapeAdminOrderHtml(g.name)).join(', ')}</div>` : ''}
+            </div>
+            ${isNewCust && pin ? `
+                <div style="background:rgba(249,115,22,0.12); border:1px solid rgba(249,115,22,0.4); border-radius:10px; padding:10px 12px;">
+                    <div style="font-size:11.5px; font-weight:800; color:#fb923c; text-transform:uppercase; margin-bottom:4px;">🔐 New Customer Account Created</div>
+                    <div>Website Login Mobile: <strong>+91 ${cleanPhone}</strong></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-top:4px;">
+                        <span>4-Char Login PIN: <strong style="font-size:16px; color:#fff; letter-spacing:2px;">${window.escapeAdminOrderHtml(pin)}</strong></span>
+                        <button type="button" onclick="navigator.clipboard?.writeText('${pin}'); window.showAdminToast('PIN copied: ${pin}', 'success');" style="background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); color:#fff; border-radius:6px; padding:4px 8px; font-size:11px; cursor:pointer;">Copy PIN</button>
+                    </div>
+                </div>
+            ` : ''}
+        `;
+    }
+
+    const waBtn = document.getElementById('aocs-wa-btn');
+    if (waBtn) {
+        waBtn.textContent = (isNewCust && pin) ? '📲 Send Order + Login PIN on WhatsApp' : '📲 Send Order Details on WhatsApp';
+        waBtn.onclick = () => {
+            const waItems = finalItems.map(it => window.formatAdminWaOrderItem(it)).join('\n');
+            const locText = isTakeaway
+                ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}`
+                : `*📍 Delivery Address:* ${orderMeta.fullAddress}`;
+            const pinBlock = (isNewCust && pin)
+                ? `\n\n🔐 *YOUR LITTIWALE ACCOUNT IS READY!*\n• Website: ${baseUrl}\n• Login Mobile: ${cleanPhone}\n• Login PIN: *${pin}*\n• Login Link: ${loginLink}\n👉 Agli baar aap seedha website par apne mobile number aur is PIN se login karke fast direct order & live track kar sakte hain!`
+                : `\n\n👉 Agli baar aap seedha *${baseUrl}* par apna mobile number daalkar directly order & track kar sakte hain!`;
+
+            const msg = `*✅ ORDER CONFIRMED — LITTIWALE BARBIL*\n\n` +
+                `Hi *${orderMeta.name}*,\n` +
+                `Your order *#${shortId}* is confirmed! 👨‍🍳🔥\n\n` +
+                `${locText}\n\n` +
+                `*📋 Order Items:*\n${waItems}\n\n` +
+                `*👉 Grand Total:* ₹${orderMeta.grandTotal} (${orderMeta.paymentMethod})\n` +
+                `*🔴 Live Track Order:* ${trackingLink}` +
+                pinBlock +
+                `\n\n*— Team Littiwale Barbil*`;
+
+            window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+        };
+    }
+
+    if (typeof window.openModal === 'function') {
+        window.openModal('admin-order-created-share-modal');
+    } else {
+        modal.classList.remove('hidden');
+    }
 };
 
 window.submitAdminOrder = async function() {
@@ -9412,6 +9565,19 @@ window.submitAdminOrder = async function() {
 
             // Close modal
             window.closeModal('modal-create-order');
+
+            // Show instant WhatsApp Share + New Customer PIN + Free Gift summary modal
+            if (typeof window.showAdminOrderCreatedShareModal === 'function') {
+                window.showAdminOrderCreatedShareModal(data, {
+                    name,
+                    phone,
+                    fullAddress,
+                    orderType: currentAdminOrderType,
+                    paymentMethod: currentAdminOrderPayment,
+                    grandTotal,
+                    items: orderPayload.items
+                });
+            }
 
             // Refresh orders view
             if (typeof window.fetchAndRenderOrders === 'function') {

@@ -1852,8 +1852,9 @@ function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cl
                                                 ${isTakeaway ? '🛍️ COUNTER PICKUP READY' : '🛵 DELIVERING YOUR ORDER'}
                                             </div>
                                             <div style="font-size:14px; font-weight:800; color:#ffffff;">
-                                                ${isTakeaway ? 'Your food is packed and ready for pickup at Littiwale Counter!' : `Assigned Partner: <strong>${ord.deliveryBoy?.name || ord.assignedDeliveryBoy?.name || ord.deliveryBoyName || 'Littiwale Direct Rider'}</strong> (<a href="tel:${ord.deliveryBoy?.phone || ord.assignedDeliveryBoy?.phone || ord.deliveryBoyPhone || '6370680744'}" style="color:#38bdf8; text-decoration:none;">📞 ${ord.deliveryBoy?.phone || ord.assignedDeliveryBoy?.phone || ord.deliveryBoyPhone || '+91 6370680744'}</a>)`}
+                                                ${isTakeaway ? 'Your food is packed and ready for pickup at Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil!' : `Assigned Partner: <strong>${ord.deliveryBoy?.name || ord.assignedDeliveryBoy?.name || ord.deliveryBoyName || 'Littiwale Direct Rider'}</strong> (<a href="tel:${ord.deliveryBoy?.phone || ord.assignedDeliveryBoy?.phone || ord.deliveryBoyPhone || '6370680744'}" style="color:#38bdf8; text-decoration:none;">📞 ${ord.deliveryBoy?.phone || ord.assignedDeliveryBoy?.phone || ord.deliveryBoyPhone || '+91 6370680744'}</a>)`}
                                             </div>
+                                            ${isTakeaway ? `<div style="margin-top:10px;"><a href="https://maps.google.com/maps?q=22.1152751,85.3871145" target="_blank" style="display:inline-block; background:#f59e0b; color:#000000; font-size:12px; font-weight:800; text-decoration:none; padding:7px 14px; border-radius:8px;">📍 Open Pickup Location on Google Maps</a></div>` : ''}
                                         </td>
                                     </tr>
                                 </table>
@@ -1865,7 +1866,8 @@ function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cl
                                         <td style="padding:14px 16px; width:50%; border-right:1px solid #27272a; vertical-align:top;">
                                             <div style="font-size:11px; color:#94a3b8; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:4px;">Order Type</div>
                                             <div style="font-size:13.5px; font-weight:800; color:#f97316;">${isTakeaway ? '🛍️ Takeaway (Self-Pickup)' : '🛵 Home Delivery'}</div>
-                                            <div style="font-size:12px; color:#64748b; margin-top:3px; line-height:1.3;">${addressText}</div>
+                                            <div style="font-size:12px; color:#94a3b8; margin-top:3px; line-height:1.3;">${isTakeaway ? 'Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil' : addressText}</div>
+                                            ${isTakeaway ? `<div style="margin-top:6px;"><a href="https://maps.google.com/maps?q=22.1152751,85.3871145" target="_blank" style="color:#fbbf24; font-size:11.5px; font-weight:800; text-decoration:underline;">📍 Pickup Directions (Google Maps)</a></div>` : ''}
                                         </td>
                                         <td style="padding:14px 16px; width:50%; vertical-align:top;">
                                             <div style="font-size:11px; color:#94a3b8; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:4px;">Payment Method</div>
@@ -2343,6 +2345,15 @@ router.post('/customer/forgot-password', async (req, res) => {
         }
 
         const c = result.rows[0];
+        if (!c.email || !String(c.email).includes('@')) {
+            return res.json({
+                success: false,
+                needsEmailOrLookup: true,
+                phone: c.phone,
+                message: 'No email is linked to this mobile number yet. Use Quick Mobile Lookup below to view orders without a password, or message us on WhatsApp (+91 63706 80744) for your PIN.'
+            });
+        }
+
         const newTempPassword = generate4CharTempPassword();
 
         await supabaseDb.query(
@@ -2350,21 +2361,16 @@ router.post('/customer/forgot-password', async (req, res) => {
             [newTempPassword, c.id]
         );
 
-        let emailMasked = '';
-        if (c.email) {
-            const cleanE = c.email.trim();
-            const parts = cleanE.split('@');
-            emailMasked = parts[0].length > 2 ? `${parts[0].slice(0, 2)}***@${parts[1]}` : cleanE;
-            sendCustomerTempPasswordEmail(c.email, c.name, newTempPassword, true).catch(() => {});
-        }
+        const cleanE = c.email.trim();
+        const parts = cleanE.split('@');
+        const emailMasked = parts[0].length > 2 ? `${parts[0].slice(0, 2)}***@${parts[1]}` : cleanE;
+        sendCustomerTempPasswordEmail(c.email, c.name, newTempPassword, true).catch(() => {});
 
         res.json({
             success: true,
             emailMasked: emailMasked,
             phone: c.phone,
-            message: emailMasked 
-                ? `A new 4-character Login PIN has been sent to your registered email (${emailMasked}). Please check your Inbox / Spam folder.`
-                : 'Password reset instructions have been dispatched.'
+            message: `A new 4-character Login PIN has been sent to your registered email (${emailMasked}). Please check your Inbox / Spam folder.`
         });
     } catch (err) {
         console.error('Forgot password error:', err);
@@ -2988,6 +2994,7 @@ router.post('/orders', async (req, res) => {
         
         // Automatic Customer Account Setup, Address Sync & Temporary PIN Generation
         let autoGeneratedTempPassword = generate4CharTempPassword();
+        let isNewCustomerAccount = false;
         let custRecord = null;
         let customerAuthToken = null;
         const cleanEmail = (customerEmail || '').toLowerCase().trim();
@@ -3025,6 +3032,7 @@ router.post('/orders', async (req, res) => {
                 };
 
                 if (existingCust.rows.length === 0) {
+                    isNewCustomerAccount = true;
                     const initAddr = buildMergedAddresses([]);
                     const insertCustRes = await supabaseDb.query(
                         `INSERT INTO customers (phone, email, name, whatsapp_phone, temp_password, password_hash, addresses, updated_at)
@@ -3039,6 +3047,7 @@ router.post('/orders', async (req, res) => {
                 } else {
                     const row = existingCust.rows[0];
                     const hadPasswordBefore = Boolean(row.password_hash || row.temp_password);
+                    if (!hadPasswordBefore) isNewCustomerAccount = true;
                     if (row.temp_password) {
                         autoGeneratedTempPassword = row.temp_password;
                     } else if (row.password_hash) {
@@ -3100,6 +3109,8 @@ router.post('/orders', async (req, res) => {
 
         // Note: Customer order confirmation email will be sent ONLY when Admin reviews & accepts the order in Admin Panel!
 
+        const exposeTempPin = Boolean(isNewCustomerAccount || (custRecord && custRecord.temp_password));
+
         res.status(201).json({
             ...payload,
             success: true,
@@ -3111,7 +3122,8 @@ router.post('/orders', async (req, res) => {
             discount,
             finalTotal,
             total,
-            tempPassword: autoGeneratedTempPassword,
+            isNewCustomer: isNewCustomerAccount,
+            tempPassword: exposeTempPin ? autoGeneratedTempPassword : '',
             token: customerAuthToken || undefined,
             customer: custRecord ? {
                 id: custRecord.id,
