@@ -8086,46 +8086,195 @@ window.sendTakeawayReadyWhatsApp = function(orderId) {
     }
 };
 
-window.sendCustomerDeliveredWhatsApp = function(orderId) {
-    const orders = window.cachedOrders || [];
-    const order = (orderId ? (orders.find(o => String(o._id) === String(orderId)) || orders.find(o => String(o.id) === String(orderId))) : null) || window.currentDispatchOrder;
-    if (!order || !order._id) {
-        window.showAdminToast('Order details not found', 'error');
-        return;
-    }
-
+window.buildCustomerDeliveredWhatsAppMessage = function(order, options = {}) {
     const shortId = order._id ? String(order._id).slice(-6).toUpperCase() : 'LW-ORD';
-    const targetPhone = order.whatsappPhone || order.customerPhone || '';
-    const cleanCustPhone = String(targetPhone).replace(/\D/g, '').slice(-10);
     const custName = order.customerName || 'Foodie';
-
     const baseUrl = typeof window.getFrontendBaseUrl === 'function' ? window.getFrontendBaseUrl() : 'https://littiwale.co.in';
-
     const isTakeaway = ['takeaway', 'pickup'].includes(String(order.orderType || '').toLowerCase());
     const completionTitle = isTakeaway ? 'ORDER PICKED UP — THANK YOU FOR CHOOSING LITTIWALE!' : 'ORDER DELIVERED — THANK YOU FOR CHOOSING LITTIWALE!';
     const completionLine = isTakeaway
         ? `Your order *#${shortId}* has been collected from our counter. We hope you enjoy your meal! 🍽️`
         : `Your steaming hot meal from *Littiwale* (Order *#${shortId}*) has been delivered! 🍽️`;
 
-    const msg = `🎉 *${completionTitle}* ❤️\n\n` +
-                `Dear *${custName}*,\n` +
-                `${completionLine}\n\n` +
-                `We hope you enjoy every authentic bite of our food! 🔥\n\n` +
-                `⭐ *Rate Your Experience:*\n` +
-                `Loved our food & service? Please take 10 seconds to give Littiwale a 5-star Google review:\n` +
-                `👉 https://g.page/r/CYlrxD6jO24cEAE/review\n\n` +
-                `🍴 *Order Again:*\n` +
-                `🌐 ${baseUrl}\n\n` +
-                `Thank you once again & see you soon!\n` +
-                `*— Team Littiwale Barbil*`;
+    const includePin = Boolean(options.includePin && String(options.pin || '').trim());
+    const pin = String(options.pin || '').trim();
+    const accountPhone = String(options.loginPhone || order.customerPhone || order.whatsappPhone || '').replace(/\D/g, '').slice(-10);
 
-    if (cleanCustPhone) {
-        const waUrl = `https://wa.me/91${cleanCustPhone}?text=${encodeURIComponent(msg)}`;
-        window.open(waUrl, '_blank');
-        window.showAdminToast(`📲 "Thank You & Review" note opened for ${custName}!`, 'success');
-    } else {
-        window.showAdminToast('Customer phone number unavailable', 'warning');
+    const reorderBlock = includePin
+        ? `🍴 *Order Again Directly on Website:*\n` +
+          `🌐 Website: ${baseUrl}\n` +
+          `📱 Login Mobile: ${accountPhone}\n` +
+          `🔑 Login PIN: *${pin}*\n` +
+          `👉 Login Link: ${baseUrl}/login.html\n` +
+          `Next time aap seedha website par apne Mobile Number aur is PIN se login karke fast direct order & live track kar sakte hain!`
+        : `🍴 *Order Again:*\n` +
+          `🌐 ${baseUrl}`;
+
+    return `🎉 *${completionTitle}* ❤️\n\n` +
+        `Dear *${custName}*,\n` +
+        `${completionLine}\n\n` +
+        `We hope you enjoy every authentic bite of our food! 🔥\n\n` +
+        `⭐ *Rate Your Experience:*\n` +
+        `Loved our food & service? Please take 10 seconds to give Littiwale a 5-star Google review:\n` +
+        `👉 https://g.page/r/CYlrxD6jO24cEAE/review\n\n` +
+        `${reorderBlock}\n\n` +
+        `Thank you once again & see you soon!\n` +
+        `*— Team Littiwale Barbil*`;
+};
+
+window.openThankYouWhatsAppChoiceModal = function(orderId = null, targetPhoneOverride = '') {
+    const orders = window.cachedOrders || [];
+    const order = (orderId
+        ? orders.find(o => String(o._id) === String(orderId) || String(o.id) === String(orderId) || String(o._id).slice(-6).toUpperCase() === String(orderId).toUpperCase())
+        : null) || window.currentWhatsAppOrder || window.currentSelectedOrder || window.currentDispatchOrder;
+
+    if (!order || !order._id) {
+        window.showAdminToast('Order details not found', 'error');
+        return;
     }
+
+    const cleanWaPhone = String(targetPhoneOverride || order.whatsappPhone || order.customerPhone || '').replace(/\D/g, '').slice(-10);
+    if (!cleanWaPhone || cleanWaPhone.length !== 10) {
+        window.showAdminToast('Customer phone number unavailable', 'warning');
+        return;
+    }
+
+    const accountPhone = String(order.customerPhone || cleanWaPhone).replace(/\D/g, '').slice(-10);
+    const shortId = String(order._id).slice(-6).toUpperCase();
+    const custName = order.customerName || 'Foodie';
+
+    let modal = document.getElementById('thank-you-whatsapp-choice-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'thank-you-whatsapp-choice-modal';
+        modal.className = 'modal hidden';
+        modal.style.zIndex = '99999';
+        modal.innerHTML = `
+            <div class="modal-content" style="max-width:450px; padding:22px; background:#12131a; border:1.5px solid rgba(245,158,11,0.4); border-radius:16px; color:#fff;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="margin:0; font-size:1.08rem; font-weight:900; color:#fbbf24;">🎉 Send Thank You on WhatsApp</h3>
+                    <button type="button" class="modal-close-btn" onclick="window.closeModal('thank-you-whatsapp-choice-modal')">✕</button>
+                </div>
+                <div id="tywa-cust-meta" style="font-size:12.5px; color:#cbd5e1; margin-bottom:14px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:9px 12px;"></div>
+                <div style="font-size:11.5px; font-weight:800; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px;">Choose Thank You Message Format</div>
+                <div style="display:flex; flex-direction:column; gap:9px; margin-bottom:16px;">
+                    <label id="tywa-card-without-pin" style="display:flex; align-items:flex-start; gap:10px; padding:11px 12px; border-radius:11px; border:1.5px solid #25d366; background:rgba(37,211,102,0.1); cursor:pointer;">
+                        <input type="radio" name="tywa-pin-mode" value="without_pin" checked style="margin-top:3px; accent-color:#25d366;">
+                        <div>
+                            <div style="font-weight:800; font-size:13px; color:#4ade80;">Without PIN (Default)</div>
+                            <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;">Thank You + 5★ Google Review + Website link (No Login PIN shared)</div>
+                        </div>
+                    </label>
+                    <label id="tywa-card-with-pin" style="display:flex; align-items:flex-start; gap:10px; padding:11px 12px; border-radius:11px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.03); cursor:pointer;">
+                        <input type="radio" name="tywa-pin-mode" value="with_pin" style="margin-top:3px; accent-color:#f59e0b;">
+                        <div>
+                            <div style="font-weight:800; font-size:13px; color:#fbbf24;">🔑 With Login PIN</div>
+                            <div style="font-size:11.5px; color:#cbd5e1; margin-top:2px;">Includes customer's Mobile + 4-Char Login PIN & guide to order directly next time</div>
+                        </div>
+                    </label>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <button type="button" id="tywa-send-btn" class="btn btn-primary" style="width:100%; background:#16a34a; border:none; font-weight:800; padding:12px;">
+                        📲 Send Thank You (Without PIN)
+                    </button>
+                    <button type="button" class="btn btn-secondary" style="width:100%;" onclick="window.closeModal('thank-you-whatsapp-choice-modal')">Cancel</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const metaEl = document.getElementById('tywa-cust-meta');
+    if (metaEl) {
+        metaEl.innerHTML = `<strong>${window.escapeAdminOrderHtml(custName)}</strong> • Order <strong>#${shortId}</strong><br><span style="color:#86efac;">WhatsApp: +91 ${cleanWaPhone}</span>`;
+    }
+
+    const withoutRadio = modal.querySelector('input[name="tywa-pin-mode"][value="without_pin"]');
+    const withRadio = modal.querySelector('input[name="tywa-pin-mode"][value="with_pin"]');
+    const withoutCard = document.getElementById('tywa-card-without-pin');
+    const withCard = document.getElementById('tywa-card-with-pin');
+    const sendBtn = document.getElementById('tywa-send-btn');
+
+    const syncOptionVisuals = () => {
+        const usePin = Boolean(withRadio && withRadio.checked);
+        if (withoutCard) {
+            withoutCard.style.border = usePin ? '1px solid rgba(255,255,255,0.12)' : '1.5px solid #25d366';
+            withoutCard.style.background = usePin ? 'rgba(255,255,255,0.03)' : 'rgba(37,211,102,0.1)';
+        }
+        if (withCard) {
+            withCard.style.border = usePin ? '1.5px solid #f59e0b' : '1px solid rgba(255,255,255,0.12)';
+            withCard.style.background = usePin ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.03)';
+        }
+        if (sendBtn && !sendBtn.disabled) {
+            sendBtn.textContent = usePin ? '🔑 Send Thank You + Login PIN' : '📲 Send Thank You (Without PIN)';
+            sendBtn.style.background = usePin ? '#d97706' : '#16a34a';
+        }
+    };
+
+    // Always default to Without PIN each time modal opens
+    if (withoutRadio) withoutRadio.checked = true;
+    if (withRadio) withRadio.checked = false;
+    if (sendBtn) sendBtn.disabled = false;
+    syncOptionVisuals();
+
+    if (withoutRadio) withoutRadio.onchange = syncOptionVisuals;
+    if (withRadio) withRadio.onchange = syncOptionVisuals;
+
+    if (sendBtn) {
+        sendBtn.onclick = async () => {
+            const includePin = Boolean(withRadio && withRadio.checked);
+            let customerPin = '';
+
+            if (includePin) {
+                sendBtn.disabled = true;
+                sendBtn.textContent = '⏳ Fetching Login PIN...';
+                try {
+                    const pinRes = await apiCall(`/customers/${encodeURIComponent(accountPhone)}/login-pin?name=${encodeURIComponent(custName)}`);
+                    if (!pinRes || !pinRes.success || !pinRes.pin) {
+                        throw new Error((pinRes && pinRes.error) || 'Could not fetch customer PIN');
+                    }
+                    customerPin = String(pinRes.pin).trim();
+                } catch (err) {
+                    sendBtn.disabled = false;
+                    syncOptionVisuals();
+                    window.showAdminToast(`Could not fetch PIN: ${err.message}`, 'error');
+                    return;
+                } finally {
+                    sendBtn.disabled = false;
+                    syncOptionVisuals();
+                }
+            }
+
+            const msg = window.buildCustomerDeliveredWhatsAppMessage(order, {
+                includePin,
+                pin: customerPin,
+                loginPhone: accountPhone
+            });
+            const waUrl = `https://wa.me/91${cleanWaPhone}?text=${encodeURIComponent(msg)}`;
+            window.open(waUrl, '_blank');
+            if (typeof window.closeModal === 'function') {
+                window.closeModal('thank-you-whatsapp-choice-modal');
+            } else {
+                modal.classList.add('hidden');
+            }
+            window.showAdminToast(
+                includePin
+                    ? `🔑 "Thank You + Login PIN" WhatsApp opened for ${custName}!`
+                    : `📲 "Thank You & Review" note opened for ${custName}!`,
+                'success'
+            );
+        };
+    }
+
+    if (typeof window.openModal === 'function') {
+        window.openModal('thank-you-whatsapp-choice-modal');
+    } else {
+        modal.classList.remove('hidden');
+    }
+};
+
+window.sendCustomerDeliveredWhatsApp = function(orderId) {
+    window.openThankYouWhatsAppChoiceModal(orderId);
 };
 
 // ==========================================================================
@@ -8325,21 +8474,9 @@ window.executeWhatsAppAction = function(actionType) {
               `For any delivery assistance, please feel free to call our delivery contact directly. Thank you for choosing *Littiwale*! ❤️\n` +
               `*— Team Littiwale Barbil*`;
     } else if (actionType === 'delivered') {
-        const completionTitle = isTakeaway ? 'ORDER PICKED UP — THANK YOU FOR CHOOSING LITTIWALE!' : 'ORDER DELIVERED — THANK YOU FOR CHOOSING LITTIWALE!';
-        const completionLine = isTakeaway
-            ? `Your order *#${shortId}* has been collected from our counter. We hope you enjoy your meal! 🍽️`
-            : `Your steaming hot meal from *Littiwale* (Order *#${shortId}*) has been delivered! 🍽️`;
-        msg = `🎉 *${completionTitle}* ❤️\n\n` +
-              `Dear *${custName}*,\n` +
-              `${completionLine}\n\n` +
-              `We hope you enjoy every authentic bite of our food! 🔥\n\n` +
-              `⭐ *Rate Your Experience:*\n` +
-              `If you loved the taste & service, please take 10 seconds to give Littiwale a 5-star Google review:\n` +
-              `👉 https://g.page/r/CYlrxD6jO24cEAE/review\n\n` +
-              `🍴 *Order Again:*\n` +
-              `🌐 ${baseUrl}\n\n` +
-              `Thank you once again & see you soon!\n` +
-              `*— Team Littiwale Barbil*`;
+        closeModal('order-whatsapp-action-modal');
+        window.openThankYouWhatsAppChoiceModal(order._id, cleanPhone);
+        return;
     } else if (actionType === 'cancelled') {
         const cancelReason = order.cancelReason || 'Kitchen temporarily overloaded / Item out of stock';
         msg = `*❌ ORDER CANCELLATION UPDATE — LITTIWALE BARBIL*\n\n` +

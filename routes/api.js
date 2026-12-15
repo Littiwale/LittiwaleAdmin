@@ -2497,6 +2497,60 @@ router.get('/customers/:phone', async (req, res) => {
     }
 });
 
+// Admin-only helper to fetch or initialize a customer's 4-char Login PIN (used when Admin selects "With PIN" on Thank You WhatsApp)
+router.get('/customers/:phone/login-pin', checkPin, async (req, res) => {
+    try {
+        const cleanPhone = String(req.params.phone || '').replace(/\D/g, '').slice(-10);
+        if (cleanPhone.length !== 10) {
+            return res.status(400).json({ success: false, error: 'Valid 10-digit mobile number required' });
+        }
+
+        const existingRes = await supabaseDb.query(
+            `SELECT id, phone, name, temp_password, password_hash FROM customers WHERE phone = $1 LIMIT 1`,
+            [cleanPhone]
+        );
+
+        if (existingRes.rows.length > 0) {
+            const c = existingRes.rows[0];
+            let pin = String(c.temp_password || c.password_hash || '').trim();
+            if (!pin) {
+                pin = generate4CharTempPassword();
+                await supabaseDb.query(
+                    `UPDATE customers SET temp_password = $1, password_hash = $1, updated_at = NOW() WHERE id = $2`,
+                    [pin, c.id]
+                );
+            }
+            return res.json({
+                success: true,
+                phone: c.phone || cleanPhone,
+                name: c.name || 'Customer',
+                pin,
+                isCustomPin: !c.temp_password && Boolean(c.password_hash)
+            });
+        }
+
+        const fallbackName = String(req.query.name || 'Customer').trim() || 'Customer';
+        const generatedPin = generate4CharTempPassword();
+        const insertRes = await supabaseDb.query(
+            `INSERT INTO customers (phone, email, name, whatsapp_phone, temp_password, password_hash, addresses, updated_at)
+             VALUES ($1, '', $2, $1, $3, $3, '[]'::jsonb, NOW())
+             RETURNING id, phone, name`,
+            [cleanPhone, fallbackName, generatedPin]
+        );
+        const created = insertRes.rows?.[0] || { phone: cleanPhone, name: fallbackName };
+        res.json({
+            success: true,
+            phone: created.phone || cleanPhone,
+            name: created.name || fallbackName,
+            pin: generatedPin,
+            isCustomPin: false
+        });
+    } catch (err) {
+        console.error('Customer PIN lookup error:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // POST upsert customer (name, whatsapp, email)
 router.post('/customers/:phone', async (req, res) => {
     try {
