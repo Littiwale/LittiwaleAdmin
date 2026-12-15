@@ -48,6 +48,8 @@ function ensureOrderPaymentColumns() {
              ADD COLUMN IF NOT EXISTS "gpsLink" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "deliveryLocation" TEXT NOT NULL DEFAULT 'cloud'`
         ).then(() => supabaseDb.query(
+            `ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS "festiveOffer" JSONB`
+        )).then(() => supabaseDb.query(
             `UPDATE orders
              SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
                  "amountDue" = 0,
@@ -68,6 +70,49 @@ function ensureOrderPaymentColumns() {
         });
     }
     return orderPaymentColumnsReady;
+}
+
+function resolveEmailAssetUrl(imgPath) {
+    const val = String(imgPath || '').trim();
+    if (!val) return '';
+    if (val.startsWith('http://') || val.startsWith('https://')) return val;
+    const base = (process.env.ADMIN_DASHBOARD_URL || 'https://admin.littiwale.co.in').replace(/\/+$/, '');
+    return val.startsWith('/') ? `${base}${val}` : `${base}/${val}`;
+}
+
+function normalizeFestiveOffer(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const tiersRaw = Array.isArray(raw.tiers) ? raw.tiers : [];
+    const tiers = tiersRaw
+        .map(t => {
+            const minAmount = Math.max(1, Number(t && t.minAmount) || 0);
+            const giftName = String((t && t.giftName) || '').trim();
+            if (!minAmount || !giftName) return null;
+            return {
+                minAmount,
+                giftName,
+                badge: String((t && t.badge) || `Order ₹${minAmount}+`).trim(),
+                image: maskSupabaseUrl(String((t && t.image) || '').trim())
+            };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.minAmount - b.minAmount);
+
+    return {
+        isActive: raw.isActive !== false,
+        title: String(raw.title || 'Festive Treats!').trim() || 'Festive Treats!',
+        subtitle: String(raw.subtitle || 'Free treat unlocked automatically on eligible food orders').trim(),
+        tiers
+    };
+}
+
+function getUnlockedFestiveGift(netFoodSubtotal, festiveOffer) {
+    if (!festiveOffer || festiveOffer.isActive === false) return null;
+    const tiers = Array.isArray(festiveOffer.tiers) ? festiveOffer.tiers : [];
+    const matching = tiers
+        .filter(t => Number(t.minAmount) > 0 && netFoodSubtotal >= Number(t.minAmount) && String(t.giftName || '').trim())
+        .sort((a, b) => Number(b.minAmount) - Number(a.minAmount));
+    return matching[0] || null;
 }
 
 function toSlug(str) {
@@ -1083,7 +1128,8 @@ router.get('/settings', async (req, res) => {
             ...r,
             logoImage: maskSupabaseUrl(r.logoImage || '/api/assets/general/logo.png'),
             aboutImage: maskSupabaseUrl(r.aboutImage || '/api/assets/general/about-img.webp'),
-            heroImage: maskSupabaseUrl(r.heroImage || '/api/assets/general/hero-banner.png')
+            heroImage: maskSupabaseUrl(r.heroImage || '/api/assets/general/hero-banner.png'),
+            festiveOffer: r.festiveOffer ? normalizeFestiveOffer(r.festiveOffer) : null
         }));
 
         if (docs.length === 0) {
@@ -1152,6 +1198,19 @@ router.put('/settings/:storeId', checkPin, async (req, res) => {
         if (payload.aboutImage && payload.aboutImage.startsWith('data:image/')) {
             payload.aboutImage = await uploadBase64ToSupabase(payload.aboutImage, 'general', 'about');
         }
+        if (payload.festiveOffer && typeof payload.festiveOffer === 'object') {
+            const rawOffer = { ...payload.festiveOffer };
+            const rawTiers = Array.isArray(rawOffer.tiers) ? rawOffer.tiers : [];
+            const uploadedTiers = [];
+            for (let i = 0; i < rawTiers.length; i++) {
+                const t = { ...(rawTiers[i] || {}) };
+                if (t.image && typeof t.image === 'string' && t.image.startsWith('data:image/')) {
+                    t.image = await uploadBase64ToSupabase(t.image, 'menu', 'offers');
+                }
+                uploadedTiers.push(t);
+            }
+            payload.festiveOffer = normalizeFestiveOffer({ ...rawOffer, tiers: uploadedTiers });
+        }
 
         const updates = [];
         const values = [];
@@ -1197,9 +1256,10 @@ router.put('/settings/:storeId', checkPin, async (req, res) => {
         if (payload.maintenanceMessage !== undefined) { updates.push(`"maintenanceMessage" = $${idx++}`); values.push(payload.maintenanceMessage); }
         if (payload.dabbaNonvegMonthlyOldPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyOldPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyOldPrice); }
         if (payload.dabbaNonvegMonthlyNewPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyNewPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyNewPrice); }
+        if (payload.festiveOffer !== undefined) { updates.push(`"festiveOffer" = $${idx++}`); values.push(JSON.stringify(payload.festiveOffer)); }
 
         if (updates.length > 0) {
-            const isStoreSpecificOnly = (payload.isOnline !== undefined || payload.schedule !== undefined || payload.offlineReason !== undefined) &&
+            const isStoreSpecificOnly = (payload.isOnline !== undefined || payload.schedule !== undefined || payload.offlineReason !== undefined || payload.festiveOffer !== undefined) &&
                 payload.heroTitle === undefined && payload.heroBadgeText === undefined && payload.aboutStoryText === undefined && payload.perk1Title === undefined;
             
             if (isStoreSpecificOnly) {
@@ -1675,17 +1735,22 @@ function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cl
     };
 
     // Items List
-    const itemsHtml = items.map(it => `
+    const itemsHtml = items.map(it => {
+        const isGift = Boolean(it.isFree || it.isFreeGift || Number(it.price) === 0);
+        const imgUrl = resolveEmailAssetUrl(it.image);
+        return `
         <tr style="border-bottom: 1px solid #22222b;">
             <td style="padding: 12px 0; color: #f1f5f9; font-size: 14px; font-weight: 600;">
+                ${isGift && imgUrl ? `<img src="${imgUrl}" alt="" width="34" height="34" style="vertical-align:middle;border-radius:6px;margin-right:8px;object-fit:cover;border:1px solid rgba(34,197,94,0.4);">` : ''}
                 <span style="color:#ffffff;">${it.name || 'Dish Item'}</span>
                 <span style="display:inline-block; margin-left:6px; background:rgba(249,115,22,0.18); color:#f97316; font-size:11.5px; font-weight:800; padding:2px 7px; border-radius:6px;">×${it.quantity || 1}</span>
+                ${isGift ? `<span style="display:inline-block; margin-left:6px; background:rgba(34,197,94,0.18); color:#4ade80; font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:6px;">FREE GIFT 🎁</span>` : ''}
             </td>
-            <td style="padding: 12px 0; text-align: right; color: #f8fafc; font-size: 14px; font-weight: 800;">
-                ₹${it.subtotal || ((Number(it.price) || 0) * (Number(it.quantity) || 1))}
+            <td style="padding: 12px 0; text-align: right; color: ${isGift ? '#4ade80' : '#f8fafc'}; font-size: 14px; font-weight: 800;">
+                ${isGift ? 'FREE (₹0)' : `₹${it.subtotal || ((Number(it.price) || 0) * (Number(it.quantity) || 1))}`}
             </td>
-        </tr>
-    `).join('');
+        </tr>`;
+    }).join('');
 
     return `
     <!DOCTYPE html>
@@ -2539,19 +2604,40 @@ async function sendNewOrderResendEmail(ord) {
             '"': '&quot;',
             "'": '&#39;'
         })[character]);
-        const itemsHtml = itemsList.map(it => `
-            <tr style="border-bottom: 1px solid #f1f5f9;">
-                <td style="padding: 10px 0; color: #1e293b; font-size: 14px; font-weight: 600;">
+        const freeGiftsList = itemsList.filter(it => it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
+        const freeGiftEmailBanner = freeGiftsList.length > 0 ? `
+                                <tr>
+                                    <td style="padding:14px 24px 0;">
+                                        <div style="background:#f0fdf4; border:2px solid #22c55e; border-radius:10px; padding:12px 14px; display:flex; align-items:center; gap:12px;">
+                                            ${resolveEmailAssetUrl(freeGiftsList[0].image) ? `<img src="${escapeHtml(resolveEmailAssetUrl(freeGiftsList[0].image))}" alt="" width="44" height="44" style="border-radius:8px;object-fit:cover;border:1px solid #86efac;">` : '<span style="font-size:24px;">🎁</span>'}
+                                            <div>
+                                                <div style="font-size:11px; font-weight:900; color:#15803d; text-transform:uppercase; letter-spacing:0.6px;">🎁 FREE GIFT TO PACK WITH THIS ORDER</div>
+                                                <div style="font-size:14.5px; font-weight:800; color:#0f172a; margin-top:2px;">
+                                                    ${freeGiftsList.map(g => `${g.quantity || 1}x ${escapeHtml(g.name)}`).join(', ')} — FREE (₹0)
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>` : '';
+
+        const itemsHtml = itemsList.map(it => {
+            const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
+            const itemImgUrl = resolveEmailAssetUrl(it.image);
+            return `
+            <tr style="border-bottom: 1px solid #f1f5f9; ${isGift ? 'background:#f0fdf4;' : ''}">
+                <td style="padding: 10px 6px; color: #1e293b; font-size: 14px; font-weight: 600;">
+                    ${isGift && itemImgUrl ? `<img src="${escapeHtml(itemImgUrl)}" alt="" width="32" height="32" style="vertical-align:middle;border-radius:6px;margin-right:8px;object-fit:cover;border:1px solid #86efac;">` : ''}
                     ${escapeHtml(it.name)}
+                    ${isGift ? `<span style="display:inline-block;margin-left:6px;background:#dcfce7;color:#15803d;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:5px;">FREE GIFT 🎁</span>` : ''}
                 </td>
                 <td style="padding: 10px 0; text-align: center; color: #475569; font-size: 13px; font-weight: 700;">
                     ${it.quantity || 1}
                 </td>
-                <td style="padding: 10px 0; text-align: right; color: #0f172a; font-size: 14px; font-weight: 700;">
-                    ₹${it.subtotal || ((Number(it.price || 0)) * (Number(it.quantity || 1)))}
+                <td style="padding: 10px 6px; text-align: right; color: ${isGift ? '#15803d' : '#0f172a'}; font-size: 14px; font-weight: ${isGift ? '900' : '700'};">
+                    ${isGift ? 'FREE (₹0)' : `₹${it.subtotal || ((Number(it.price || 0)) * (Number(it.quantity || 1)))}`}
                 </td>
-            </tr>
-        `).join('');
+            </tr>`;
+        }).join('');
 
         const adminDashboardUrl = (process.env.ADMIN_DASHBOARD_URL || 'https://admin.littiwale.co.in').replace(/\/+$/, '');
         const cleanPhone = String(ord.customerPhone || '').replace(/\D/g, '').slice(-10);
@@ -2599,6 +2685,7 @@ async function sendNewOrderResendEmail(ord) {
                                         </span>
                                     </td>
                                 </tr>
+                                ${freeGiftEmailBanner}
 
                                 <!-- Customer Details Card -->
                                 <tr>
@@ -2748,8 +2835,19 @@ router.post('/orders', async (req, res) => {
         const customerName = String(payload.customer ? payload.customer.name : (payload.customerName || 'Customer')).trim();
         const customerPhone = String(payload.customer ? payload.customer.phone : (payload.customerPhone || '')).trim();
         let customerAddress = payload.customer ? payload.customer.address : (payload.customerAddress || payload.deliveryAddress || payload.address || '');
-        const items = Array.isArray(payload.items) ? payload.items : [];
-        const subtotal = Math.max(0, Number(payload.subtotal ?? payload.finalTotal ?? payload.total ?? 0) || 0);
+        const rawIncomingItems = Array.isArray(payload.items) ? payload.items : [];
+        const items = rawIncomingItems
+            .filter(it => it && it.isFreeGift !== true)
+            .map(it => ({
+                ...it,
+                price: Math.max(0, Number(it.price) || 0),
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                subtotal: it.isFree ? 0 : (Number(it.subtotal) || (Math.max(0, Number(it.price) || 0) * Math.max(1, Number(it.quantity) || 1)))
+            }));
+        const computedItemsSubtotal = items.reduce((sum, it) => sum + (it.isFree ? 0 : (Number(it.subtotal) || 0)), 0);
+        const subtotal = computedItemsSubtotal > 0
+            ? computedItemsSubtotal
+            : Math.max(0, Number(payload.subtotal ?? payload.finalTotal ?? payload.total ?? 0) || 0);
         const deliveryCharge = Math.max(0, Number(payload.deliveryCharge || 0) || 0);
         const discount = Math.max(0, Math.min(subtotal + deliveryCharge, Number(payload.discount || 0) || 0));
         const rawFinalTotal = payload.finalTotal !== undefined ? Number(payload.finalTotal) : (payload.total !== undefined ? Number(payload.total) : (subtotal + deliveryCharge - discount));
@@ -2765,6 +2863,35 @@ router.post('/orders', async (req, res) => {
         const landmark = String(payload.landmark || '').trim();
         const couponCode = String(payload.couponCode || '').trim().toUpperCase();
         const gpsLink = String(payload.gpsLink || '').trim();
+
+        // Server-side automatic Festive Treats free-gift attachment (net food subtotal)
+        if (store !== 'outlet' && deliveryLocation !== 'outlet') {
+            try {
+                const offerRes = await supabaseDb.query(`SELECT "festiveOffer" FROM store_settings WHERE "storeId" = 'cloud' LIMIT 1`);
+                const rawOffer = offerRes.rows?.[0]?.festiveOffer;
+                const festiveOffer = rawOffer ? normalizeFestiveOffer(rawOffer) : null;
+                const netFoodSubtotal = Math.max(0, subtotal - Math.min(subtotal, discount));
+                const unlockedGift = getUnlockedFestiveGift(netFoodSubtotal, festiveOffer);
+                if (unlockedGift) {
+                    items.push({
+                        id: `festive-gift-${unlockedGift.minAmount}`,
+                        name: `🎁 FREE ${unlockedGift.giftName} (${festiveOffer.title || 'Festive Treats'})`,
+                        giftName: unlockedGift.giftName,
+                        selectedOption: `Unlocked on order ≥ ₹${unlockedGift.minAmount}`,
+                        price: 0,
+                        quantity: 1,
+                        subtotal: 0,
+                        image: maskSupabaseUrl(unlockedGift.image || ''),
+                        isFree: true,
+                        isFreeGift: true,
+                        offerLabel: festiveOffer.title || 'Festive Treats',
+                        offerMinAmount: unlockedGift.minAmount
+                    });
+                }
+            } catch (offerErr) {
+                console.warn('Festive offer verification note:', offerErr.message);
+            }
+        }
 
         // Reuse the customer's saved default address when checkout did not send one.
         if (orderType === 'delivery' && !String(customerAddress || '').trim() && customerPhone) {
@@ -2974,10 +3101,16 @@ router.post('/orders', async (req, res) => {
         // Note: Customer order confirmation email will be sent ONLY when Admin reviews & accepts the order in Admin Panel!
 
         res.status(201).json({
+            ...payload,
             success: true,
             _id: orderId,
             id: orderId,
             orderId,
+            items,
+            subtotal,
+            discount,
+            finalTotal,
+            total,
             tempPassword: autoGeneratedTempPassword,
             token: customerAuthToken || undefined,
             customer: custRecord ? {
@@ -2986,8 +3119,7 @@ router.post('/orders', async (req, res) => {
                 phone: custRecord.phone || cleanP,
                 email: custRecord.email || cleanEmail || '',
                 addresses: Array.isArray(custRecord.addresses) ? custRecord.addresses : []
-            } : undefined,
-            ...payload
+            } : undefined
         });
     } catch (err) {
         console.error('Order creation error:', err);

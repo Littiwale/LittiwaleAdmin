@@ -1591,7 +1591,7 @@
                         </button>
                     </div>
 
-                    <div class="card-panel">
+                    <div class="card-panel" style="margin-bottom:24px;">
                         <div class="table-container">
                             <table>
                                 <thead>
@@ -1608,6 +1608,44 @@
                                     <!-- Injected by app.js -->
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    <!-- Auto Free-Gift Order Slabs ("Festive Treats") -->
+                    <div class="card-panel" id="festive-offer-admin-card" style="border:1.5px solid rgba(249, 115, 22, 0.35);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                            <div>
+                                <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:#fff;">🎁 Auto Free-Gift Offer Slabs (Order Value Rewards)</h3>
+                                <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Automatically unlocks a free gift item with photo on Cart, Checkout, Order, Email &amp; WhatsApp when customer crosses min amount.</div>
+                            </div>
+                            <label style="display:inline-flex; align-items:center; gap:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); padding:8px 14px; border-radius:999px; cursor:pointer;">
+                                <input type="checkbox" id="festive-offer-active" checked style="width:18px; height:18px; accent-color:#22c55e; cursor:pointer;" onchange="window.updateFestiveOfferBadge()">
+                                <span id="festive-offer-status-badge" style="font-size:12.5px; font-weight:800; color:#4ade80;">🟢 LIVE</span>
+                            </label>
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:16px;">
+                            <div class="form-group" style="margin-bottom:0;">
+                                <label class="form-label" style="font-size:12px; font-weight:700; color:#fff;">Offer Banner Title</label>
+                                <input type="text" id="festive-offer-title" class="form-control" value="Festive Treats!" placeholder="e.g. Festive Treats!">
+                            </div>
+                            <div class="form-group" style="margin-bottom:0;">
+                                <label class="form-label" style="font-size:12px; font-weight:700; color:#fff;">Short Subtitle</label>
+                                <input type="text" id="festive-offer-subtitle" class="form-control" value="Free dessert unlocked automatically on eligible food orders" placeholder="Short subtitle for customers">
+                            </div>
+                        </div>
+
+                        <div id="festive-offer-tiers-list" style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
+                            <!-- Tier rows injected by app.js -->
+                        </div>
+
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                            <button type="button" class="btn btn-secondary" onclick="window.addFestiveTierRow()" style="font-weight:700;">
+                                ➕ Add Gift Slab
+                            </button>
+                            <button type="button" id="festive-offer-save-btn" class="btn btn-primary" onclick="window.saveFestiveOfferSettings(this)" style="font-weight:800;">
+                                💾 Save Free-Gift Offer
+                            </button>
                         </div>
                     </div>
                 </section>
@@ -3619,7 +3657,7 @@
     <div id="admin-toast-container"></div>
 
     <!-- Application Controller JS -->
-    <script src="js/receipt-printer.js?v=1.1"></script>
-    <script src="js/app.js?v=6.16"></script>
+    <script src="js/receipt-printer.js?v=1.2"></script>
+    <script src="js/app.js?v=6.17"></script>
 </body>
 </html>

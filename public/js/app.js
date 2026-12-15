@@ -82,6 +82,34 @@ window.openMenuModal = function(item = null) {
 // =======================
 // GLOBAL TOAST NOTIFICATIONS & CONFIRM DIALOG
 // =======================
+window.formatAdminOrderItemRow = function(it) {
+    const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
+    const safeName = window.escapeAdminOrderHtml ? window.escapeAdminOrderHtml(it.name) : String(it.name || '');
+    const imgThumb = isGift && it.image
+        ? `<img src="${window.escapeAdminOrderHtml ? window.escapeAdminOrderHtml(it.image) : it.image}" alt="" style="width:28px;height:28px;border-radius:6px;object-fit:cover;border:1px solid rgba(34,197,94,0.45);vertical-align:middle;margin-right:6px;">`
+        : '';
+    return `
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; border-bottom:1px solid rgba(255,255,255,0.05); padding:5px 6px; ${isGift ? 'background:rgba(34,197,94,0.08); border-radius:6px;' : ''}">
+            <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                ${imgThumb}
+                <strong style="color:#fff;">${it.quantity || 1}x</strong>
+                <span style="color:${isGift ? '#86efac' : '#cbd5e1'}; margin-left:2px; font-weight:${isGift ? '700' : '500'};">${safeName}</span>
+                ${isGift ? `<span style="background:rgba(34,197,94,0.2);color:#4ade80;font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;">FREE GIFT 🎁</span>` : ''}
+            </div>
+            <strong style="color:${isGift ? '#4ade80' : 'var(--brand-gold)'}; white-space:nowrap;">${isGift ? 'FREE' : `₹${it.subtotal || (it.price * (it.quantity || 1))}`}</strong>
+        </div>
+    `;
+};
+
+window.formatAdminWaOrderItem = function(it) {
+    const qty = it.quantity || 1;
+    const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
+    if (isGift) {
+        return `• 🎁 *FREE GIFT (PACK MUST):* ${qty}x ${it.name} — FREE`;
+    }
+    return `• ${qty}x ${it.name} (₹${it.subtotal || (it.price * qty)})`;
+};
+
 window.showAdminToast = function(message, type = 'success', title = '') {
     let container = document.getElementById('admin-toast-container');
     if (!container) {
@@ -1243,15 +1271,7 @@ window.openOrderQuickModal = function(orderId) {
         if (items.length === 0) {
             itemsListEl.innerHTML = '<div style="color:var(--text-dim); font-size:12px; text-align:center;">Custom Items</div>';
         } else {
-            itemsListEl.innerHTML = items.map(it => `
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:6px;">
-                    <div>
-                        <strong style="color:#fff;">${it.quantity}x</strong> 
-                        <span style="color:#cbd5e1; margin-left:4px;">${window.escapeAdminOrderHtml(it.name)}</span>
-                    </div>
-                    <strong style="color:var(--brand-gold);">₹${it.subtotal || (it.price * it.quantity)}</strong>
-                </div>
-            `).join('');
+            itemsListEl.innerHTML = items.map(it => window.formatAdminOrderItemRow(it)).join('');
         }
     }
 
@@ -1739,7 +1759,7 @@ window.confirmQuickOrder = async function(orderId) {
             const targetPhone = order.whatsappPhone || order.customerPhone || '';
             const rawPhone = String(targetPhone).replace(/\D/g, '').slice(-10);
             const shortId = String(order._id).slice(-6).toUpperCase();
-            const itemsList = (order.items || []).map(it => `• ${it.quantity}x ${it.name} (₹${it.subtotal || (it.price * it.quantity)})`).join('\n') || '• Order Items';
+            const itemsList = (order.items || []).map(it => window.formatAdminWaOrderItem(it)).join('\n') || '• Order Items';
 
             const baseUrl = typeof window.getFrontendBaseUrl === 'function' ? window.getFrontendBaseUrl() : ((window.cachedStoreSettings && window.cachedStoreSettings[0]?.canonicalUrl) ? window.cachedStoreSettings[0].canonicalUrl.replace(/\/+$/, '') : 'https://littiwale.co.in');
             const trackingLink = `${baseUrl}/track.html?id=${order._id}`;
@@ -4948,6 +4968,127 @@ window.deleteAnnouncement = async function(id) {
     }
 };
 
+window.adminFestiveTiers = [];
+
+window.updateFestiveOfferBadge = function() {
+    const chk = document.getElementById('festive-offer-active');
+    const badge = document.getElementById('festive-offer-status-badge');
+    if (!chk || !badge) return;
+    if (chk.checked) {
+        badge.textContent = '🟢 LIVE';
+        badge.style.color = '#4ade80';
+    } else {
+        badge.textContent = '⏸️ PAUSED';
+        badge.style.color = '#f87171';
+    }
+};
+
+window.renderFestiveTierRows = function() {
+    const listEl = document.getElementById('festive-offer-tiers-list');
+    if (!listEl) return;
+    if (!Array.isArray(window.adminFestiveTiers) || window.adminFestiveTiers.length === 0) {
+        listEl.innerHTML = '<div style="color:var(--text-muted); font-size:12.5px; padding:12px; text-align:center; border:1px dashed var(--border-card); border-radius:10px;">No free-gift slabs configured. Click "Add Gift Slab" to create one.</div>';
+        return;
+    }
+
+    listEl.innerHTML = window.adminFestiveTiers.map((tier, idx) => `
+        <div style="display:grid; grid-template-columns: 70px minmax(110px, 140px) 1fr auto; gap:12px; align-items:center; background:#141720; border:1px solid #2a2e3d; border-radius:12px; padding:10px 12px;">
+            <div style="position:relative; width:64px; height:64px; border-radius:10px; overflow:hidden; background:#0d0f15; border:1px solid #2e3446; cursor:pointer;" title="Click to upload gift photo" onclick="document.getElementById('festive-tier-file-${idx}').click()">
+                ${tier.image ? `<img src="${tier.image}" alt="" style="width:100%; height:100%; object-fit:cover;">` : `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:22px;">🎁</div>`}
+                <div style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.72); color:#fbbf24; font-size:9px; font-weight:800; text-align:center; padding:2px;">PHOTO</div>
+                <input type="file" id="festive-tier-file-${idx}" accept="image/*" style="display:none;" onchange="window.handleFestiveTierImageChange(${idx}, this)">
+            </div>
+            <div>
+                <label style="display:block; font-size:10.5px; color:#94a3b8; font-weight:700; margin-bottom:4px;">Min Order (₹)</label>
+                <input type="number" min="1" class="form-control" value="${Number(tier.minAmount) || ''}" placeholder="250" onchange="window.adminFestiveTiers[${idx}].minAmount = Number(this.value) || 0" style="font-weight:800; padding:8px 10px;">
+            </div>
+            <div>
+                <label style="display:block; font-size:10.5px; color:#94a3b8; font-weight:700; margin-bottom:4px;">Free Gift Name</label>
+                <input type="text" class="form-control" value="${String(tier.giftName || '').replace(/"/g, '&quot;')}" placeholder="e.g. Muffins" oninput="window.adminFestiveTiers[${idx}].giftName = this.value" style="font-weight:700; padding:8px 10px;">
+            </div>
+            <button type="button" onclick="window.removeFestiveTierRow(${idx})" title="Delete slab" style="background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.3); color:#f87171; border-radius:8px; padding:8px 10px; font-weight:800; cursor:pointer; align-self:end;">✕</button>
+        </div>
+    `).join('');
+};
+
+window.handleFestiveTierImageChange = async function(idx, inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file || !window.adminFestiveTiers[idx]) return;
+    try {
+        window.showUploadProgress(25, 'Compressing gift image...');
+        const compressed = await window.compressImageToWebP(file, 640, 0.82);
+        window.adminFestiveTiers[idx].image = compressed;
+        window.showUploadProgress(100, 'Photo ready! Click Save');
+        window.hideUploadProgress(700);
+        window.renderFestiveTierRows();
+    } catch (e) {
+        window.hideUploadProgress(300);
+        window.showAdminToast('Failed to process gift image', 'error');
+    }
+};
+
+window.addFestiveTierRow = function() {
+    window.adminFestiveTiers = Array.isArray(window.adminFestiveTiers) ? window.adminFestiveTiers : [];
+    window.adminFestiveTiers.push({ minAmount: 500, giftName: '', image: '' });
+    window.renderFestiveTierRows();
+};
+
+window.removeFestiveTierRow = function(idx) {
+    if (!Array.isArray(window.adminFestiveTiers)) return;
+    window.adminFestiveTiers.splice(idx, 1);
+    window.renderFestiveTierRows();
+};
+
+window.loadFestiveOfferEditor = function(cloudDoc) {
+    const offer = (cloudDoc && cloudDoc.festiveOffer) || {
+        isActive: false,
+        title: 'Festive Treats!',
+        subtitle: 'Free dessert unlocked automatically on eligible food orders',
+        tiers: []
+    };
+    const chk = document.getElementById('festive-offer-active');
+    const titleEl = document.getElementById('festive-offer-title');
+    const subEl = document.getElementById('festive-offer-subtitle');
+    if (chk) chk.checked = offer.isActive !== false;
+    if (titleEl) titleEl.value = offer.title || 'Festive Treats!';
+    if (subEl) subEl.value = offer.subtitle || '';
+    window.adminFestiveTiers = Array.isArray(offer.tiers) ? offer.tiers.map(t => ({ ...t })) : [];
+    window.updateFestiveOfferBadge();
+    window.renderFestiveTierRows();
+};
+
+window.saveFestiveOfferSettings = async function(btnEl) {
+    const cleanTiers = (window.adminFestiveTiers || [])
+        .map(t => ({
+            minAmount: Number(t.minAmount) || 0,
+            giftName: String(t.giftName || '').trim(),
+            badge: `Order ₹${Number(t.minAmount) || 0}+`,
+            image: String(t.image || '').trim()
+        }))
+        .filter(t => t.minAmount > 0 && t.giftName)
+        .sort((a, b) => a.minAmount - b.minAmount);
+
+    const payload = {
+        festiveOffer: {
+            isActive: Boolean(document.getElementById('festive-offer-active')?.checked),
+            title: (document.getElementById('festive-offer-title')?.value || 'Festive Treats!').trim(),
+            subtitle: (document.getElementById('festive-offer-subtitle')?.value || '').trim(),
+            tiers: cleanTiers
+        }
+    };
+
+    try {
+        await apiCallWithProgress('/settings/cloud', 'PUT', payload, {
+            label: 'Saving Free-Gift Offer Slabs...',
+            buttonEl: btnEl || document.getElementById('festive-offer-save-btn')
+        });
+        window.showAdminToast('🎁 Free-Gift Offer saved & synced to customer site!', 'success');
+        loadStoreSettings();
+    } catch (err) {
+        window.showAdminToast(err.message || 'Failed to save free-gift offer', 'error');
+    }
+};
+
 // =======================
 // COUPONS LOGIC (Percentage & Flat Multi-type System)
 // =======================
@@ -5308,6 +5449,9 @@ async function loadStoreSettings() {
         if (cloudDoc) {
             // Cloud kitchen is the master — use its value
             anyOnline = cloudDoc.isOnline !== false;
+            if (typeof window.loadFestiveOfferEditor === 'function') {
+                window.loadFestiveOfferEditor(cloudDoc);
+            }
         } else {
             // Fallback: any store online
             settings.forEach(s => { if (s.isOnline) anyOnline = true; });
@@ -6967,15 +7111,7 @@ window.openOrderConfirmModal = function(orderId) {
         if (items.length === 0) {
             itemsListEl.innerHTML = '<div style="color:var(--text-muted); font-size:12px;">Custom Order Items</div>';
         } else {
-            itemsListEl.innerHTML = items.map(it => `
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:6px;">
-                    <div>
-                        <span style="font-weight:700; color:#fff;">${it.quantity}x</span> 
-                        <span style="color:var(--text-main); margin-left:4px;">${window.escapeAdminOrderHtml(it.name)}</span>
-                    </div>
-                    <div style="font-weight:700; color:var(--brand-gold);">₹${it.subtotal || (it.price * it.quantity)}</div>
-                </div>
-            `).join('');
+            itemsListEl.innerHTML = items.map(it => window.formatAdminOrderItemRow(it)).join('');
         }
     }
 
@@ -7142,7 +7278,7 @@ window.confirmOrderAndWhatsApp = async function() {
 
             // Build formatted WhatsApp confirmation message in clean English
             const shortId = String(order._id).slice(-6).toUpperCase();
-            const itemsList = (order.items || []).map(it => `• ${it.quantity}x ${it.name} (₹${it.subtotal || (it.price * it.quantity)})`).join('\n') || '• Order Items';
+            const itemsList = (order.items || []).map(it => window.formatAdminWaOrderItem(it)).join('\n') || '• Order Items';
             
             const targetPhone = order.whatsappPhone || order.customerPhone || '';
             const rawPhone = String(targetPhone).replace(/\D/g, '');
@@ -7796,7 +7932,7 @@ window.sendDeliveryBoyDispatchWhatsApp = function() {
     const rider = window.getSelectedDispatchRider();
     const riderEarning = Math.max(0, Number(document.getElementById('dispatch-rider-earning')?.value || order.deliveryCharge || 0));
     const shortId = String(order._id).slice(-6).toUpperCase();
-    const itemsList = (order.items || []).map(it => `• ${it.quantity}x ${it.name} (₹${it.subtotal || (it.price * it.quantity)})`).join('\n') || '• Food Items';
+    const itemsList = (order.items || []).map(it => window.formatAdminWaOrderItem(it)).join('\n') || '• Food Items';
     
     const subtotal = Number(order.subtotal || order.finalTotal || 0);
     const delCharge = Number(order.deliveryCharge || 0);
@@ -8115,7 +8251,7 @@ window.executeWhatsAppAction = function(actionType) {
     order.whatsappPhone = cleanPhone;
 
     const isTakeaway = (order.orderType === 'takeaway');
-    const itemsList = (order.items || []).map(it => `• ${it.quantity}x ${it.name} (₹${it.subtotal || (it.price * (it.quantity || 1))})`).join('\n') || '• Order Items';
+    const itemsList = (order.items || []).map(it => window.formatAdminWaOrderItem(it)).join('\n') || '• Order Items';
     const subtotal = Number(order.subtotal || order.finalTotal || 0);
     const delCharge = Number(order.deliveryCharge || 0);
     const discount = Number(order.discount || 0);
