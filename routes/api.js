@@ -803,7 +803,7 @@ function fisherYatesShuffle(arr) {
 async function computePopularRandomSelection(forceRefresh = false) {
     const nowMs = Date.now();
     const [menuRes, settingsRes] = await Promise.all([
-        supabaseDb.query(`SELECT _id, id, name, category, image, "isAvailable", "locationAvailability", "isCraziestDeal", variants, "createdAt" FROM menus ORDER BY id ASC`),
+        supabaseDb.query(`SELECT _id, id, name, price, category, image, "isAvailable", "locationAvailability", "isCraziestDeal", variants, "createdAt" FROM menus ORDER BY id ASC`),
         supabaseDb.query(`SELECT "featuredOverride" FROM store_settings WHERE "storeId" = 'cloud' LIMIT 1`).catch(() => ({ rows: [] }))
     ]);
 
@@ -828,6 +828,9 @@ async function computePopularRandomSelection(forceRefresh = false) {
         const groupKey = `${catLower}__${normName}`;
         const rowCreatedMs = row.createdAt ? Date.parse(row.createdAt) : 0;
         const rowNumId = Number(row.id) || 0;
+        const rowMinPrice = (Array.isArray(row.variants) && row.variants.length > 0)
+            ? Math.min(...row.variants.map(v => Number(v && v.price) || 0))
+            : (Number(row.price) || 0);
         const cleanDisplayName = String(row.name || '').replace(/\((Half|Full|half|full)\)/g, '').trim();
 
         const existing = groupedMap.get(groupKey);
@@ -839,6 +842,7 @@ async function computePopularRandomSelection(forceRefresh = false) {
                 name: cleanDisplayName,
                 norm: normName,
                 category: row.category || '',
+                price: rowMinPrice,
                 image: maskSupabaseUrl(row.image || ''),
                 createdMs: Number.isFinite(rowCreatedMs) ? rowCreatedMs : 0,
                 groupKey
@@ -846,6 +850,7 @@ async function computePopularRandomSelection(forceRefresh = false) {
         } else {
             if (row._id) existing.allIds.push(String(row._id));
             if (row.id) existing.allIds.push(String(row.id));
+            if (rowMinPrice < existing.price) existing.price = rowMinPrice;
             if (Number.isFinite(rowCreatedMs) && rowCreatedMs > existing.createdMs) {
                 existing.createdMs = rowCreatedMs;
             }
@@ -873,6 +878,7 @@ async function computePopularRandomSelection(forceRefresh = false) {
         name: g.name,
         norm: g.norm,
         category: g.category,
+        price: g.price,
         pool: 'spotlight'
     }));
     const pickedOld = fisherYatesShuffle(oldPool).slice(0, 4).map(g => ({
@@ -881,10 +887,11 @@ async function computePopularRandomSelection(forceRefresh = false) {
         name: g.name,
         norm: g.norm,
         category: g.category,
+        price: g.price,
         pool: 'old'
     }));
 
-    const combined = [...pickedSpotlight, ...pickedOld];
+    const combined = [...pickedSpotlight, ...pickedOld].sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
     const generatedAt = nowMs;
     const nextRefreshAt = generatedAt + POPULAR_REFRESH_TTL_MS;
     const result = {
