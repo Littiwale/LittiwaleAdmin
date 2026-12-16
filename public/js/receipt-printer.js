@@ -450,10 +450,21 @@
     ];
 
     for (const item of items) {
-      const name = (item.name || 'Item').substring(0, 18);
+      const opt = String(item.selectedOption || '').trim();
+      const baseName = String(item.name || 'Item').trim();
+      const fullLabel = (opt && !baseName.toLowerCase().includes(opt.toLowerCase())) ? `${baseName} (${opt})` : baseName;
       const qty  = item.quantity || 1;
       const amt  = 'Rs.' + (Number(item.price || 0) * qty);
-      bytes.push(..._escStr(pad(qty + 'x ' + name, amt)));
+      const firstLineMax = 18;
+      bytes.push(..._escStr(pad(qty + 'x ' + fullLabel.substring(0, firstLineMax), amt)));
+      if (fullLabel.length > firstLineMax) {
+        const rest = fullLabel.substring(firstLineMax).trim();
+        if (rest) {
+          for (let i = 0; i < rest.length; i += 28) {
+            bytes.push(..._escStr('   ' + rest.substring(i, i + 28) + '\n'));
+          }
+        }
+      }
     }
     if (items.length === 0) {
       bytes.push(..._escStr(pad('1x Meal Package', 'Rs.' + subtotal)));

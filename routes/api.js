@@ -1452,8 +1452,24 @@ router.delete('/coupons/:id', checkPin, async (req, res) => {
 // ==========================================
 // STORE SETTINGS ROUTES (Supabase PostgreSQL + Storage)
 // ==========================================
+function formatOrderItemWithOption(item) {
+    const rawName = String(item?.name || 'Dish Item').trim();
+    const opt = String(item?.selectedOption || '').trim();
+    if (!opt || rawName.toLowerCase().includes(opt.toLowerCase())) return rawName;
+    return `${rawName} (${opt})`;
+}
+
+function format12HourTime(time24) {
+    const [hRaw, mRaw] = String(time24 || '11:00').split(':').map(Number);
+    const h = Number.isFinite(hRaw) ? hRaw : 11;
+    const m = Number.isFinite(mRaw) ? mRaw : 0;
+    const suffix = h >= 12 ? 'PM' : 'AM';
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
 router.get('/settings', async (req, res) => {
     try {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         const sbRes = await supabaseDb.query('SELECT * FROM store_settings ORDER BY id ASC');
         let docs = (sbRes.rows || []).map(r => ({
             ...r,
@@ -1470,26 +1486,50 @@ router.get('/settings', async (req, res) => {
             docs = [defaultOutlet, defaultCloud];
         }
 
-        const now = new Date();
-        const istTime = new Date(now.toLocaleString("en-US", {timeZone: "Asia/Kolkata"}));
+        const nowMs = Date.now();
+        const istTime = new Date(new Date(nowMs).toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
         const hours = istTime.getHours();
         const minutes = istTime.getMinutes();
-        const timeString = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+        const nowMins = hours * 60 + minutes;
         const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-        const todayStr = days[istTime.getDay()];
+        const todayIdx = istTime.getDay();
+        const todayStr = days[todayIdx];
 
-        const settings = docs.map(doc => {
+        const parseMins = (str, defH = 11, defM = 0) => {
+            const [h, m] = String(str || '').split(':').map(Number);
+            return (Number.isFinite(h) ? h : defH) * 60 + (Number.isFinite(m) ? m : defM);
+        };
+
+        const settings = await Promise.all(docs.map(async doc => {
             const setting = { ...doc };
             if (!setting.schedule) setting.schedule = {};
             days.forEach(d => {
                 if (!setting.schedule[d]) {
-                    setting.schedule[d] = { isOpen: d !== 'sunday', openTime: '09:00', closeTime: '22:00', closedReason: 'Closed for the day' };
+                    const defOpen = setting.storeId === 'outlet' ? '07:00' : '11:00';
+                    const defClose = setting.storeId === 'outlet' ? '22:00' : '22:30';
+                    setting.schedule[d] = {
+                        isOpen: setting.storeId === 'outlet' ? d !== 'sunday' : true,
+                        openTime: defOpen,
+                        closeTime: defClose,
+                        closedReason: 'Closed for the day'
+                    };
                 }
             });
 
+            if (setting.isOnline === false && setting.offlineUntil && new Date(setting.offlineUntil).getTime() <= nowMs) {
+                setting.isOnline = true;
+                setting.offlineReason = '';
+                setting.offlineDuration = '';
+                setting.offlineUntil = null;
+                supabaseDb.query(
+                    `UPDATE store_settings SET "isOnline" = TRUE, "offlineReason" = '', "offlineDuration" = '', "offlineUntil" = '' WHERE "storeId" = $1`,
+                    [setting.storeId]
+                ).catch(() => {});
+            }
+
             const isManuallyOffline = setting.isOnline === false && (
                 setting.offlineReason ||
-                (setting.offlineUntil && new Date(setting.offlineUntil) > new Date())
+                (setting.offlineUntil && new Date(setting.offlineUntil).getTime() > nowMs)
             );
 
             if (setting.autoSchedule && !isManuallyOffline) {
@@ -1498,17 +1538,26 @@ router.get('/settings', async (req, res) => {
                     setting.isOnline = false;
                     setting.offlineReason = todaySchedule.closedReason || 'Closed today.';
                 } else if (todaySchedule) {
-                    if (timeString >= todaySchedule.openTime && timeString <= todaySchedule.closeTime) {
+                    const openMins = parseMins(todaySchedule.openTime, setting.storeId === 'outlet' ? 7 : 11, 0);
+                    const closeMins = parseMins(todaySchedule.closeTime, 22, 30);
+                    if (nowMins >= openMins && nowMins < closeMins) {
                         setting.isOnline = true;
                         setting.offlineReason = '';
                     } else {
                         setting.isOnline = false;
-                        setting.offlineReason = `Closed right now. Opens at ${todaySchedule.openTime}.`;
+                        if (nowMins < openMins) {
+                            setting.offlineReason = `Outside Operating Hours (Opens today at ${format12HourTime(todaySchedule.openTime)})`;
+                        } else {
+                            const nextDayKey = days[(todayIdx + 1) % 7];
+                            const nextSched = setting.schedule[nextDayKey];
+                            const nextOpen = (nextSched && nextSched.isOpen !== false) ? nextSched.openTime : todaySchedule.openTime;
+                            setting.offlineReason = `Outside Operating Hours (Opens tomorrow at ${format12HourTime(nextOpen)})`;
+                        }
                     }
                 }
             }
             return setting;
-        });
+        }));
 
         res.json(settings);
     } catch (err) {
@@ -2082,7 +2131,7 @@ function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cl
         <tr style="border-bottom: 1px solid #22222b;">
             <td style="padding: 12px 0; color: #f1f5f9; font-size: 14px; font-weight: 600;">
                 ${isGift && imgUrl ? `<img src="${imgUrl}" alt="" width="34" height="34" style="vertical-align:middle;border-radius:6px;margin-right:8px;object-fit:cover;border:1px solid rgba(34,197,94,0.4);">` : ''}
-                <span style="color:#ffffff;">${it.name || 'Dish Item'}</span>
+                <span style="color:#ffffff;">${formatOrderItemWithOption(it)}</span>
                 <span style="display:inline-block; margin-left:6px; background:rgba(249,115,22,0.18); color:#f97316; font-size:11.5px; font-weight:800; padding:2px 7px; border-radius:6px;">×${it.quantity || 1}</span>
                 ${isGift ? `<span style="display:inline-block; margin-left:6px; background:rgba(34,197,94,0.18); color:#4ade80; font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:6px;">FREE GIFT 🎁</span>` : ''}
             </td>
@@ -3027,7 +3076,7 @@ async function sendNewOrderResendEmail(ord) {
             <tr style="border-bottom: 1px solid #f1f5f9; ${isGift ? 'background:#f0fdf4;' : ''}">
                 <td style="padding: 10px 6px; color: #1e293b; font-size: 14px; font-weight: 600;">
                     ${isGift && itemImgUrl ? `<img src="${escapeHtml(itemImgUrl)}" alt="" width="32" height="32" style="vertical-align:middle;border-radius:6px;margin-right:8px;object-fit:cover;border:1px solid #86efac;">` : ''}
-                    ${escapeHtml(it.name)}
+                    ${escapeHtml(formatOrderItemWithOption(it))}
                     ${isGift ? `<span style="display:inline-block;margin-left:6px;background:#dcfce7;color:#15803d;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:5px;">FREE GIFT 🎁</span>` : ''}
                 </td>
                 <td style="padding: 10px 0; text-align: center; color: #475569; font-size: 13px; font-weight: 700;">

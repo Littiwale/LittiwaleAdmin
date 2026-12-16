@@ -160,13 +160,21 @@ window.copyWhatsAppMessageText = async function(message, label = 'Message') {
     }
 };
 
+window.formatAdminOrderItemDisplay = function(it) {
+    const rawName = String(it?.name || 'Dish Item').trim();
+    const opt = String(it?.selectedOption || '').trim();
+    if (!opt || rawName.toLowerCase().includes(opt.toLowerCase())) return rawName;
+    return `${rawName} (${opt})`;
+};
+
 window.formatAdminWaOrderItem = function(it) {
     const qty = it.quantity || 1;
+    const itemName = window.formatAdminOrderItemDisplay(it);
     const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
     if (isGift) {
-        return `• 🎁 *FREE GIFT (PACK MUST):* ${qty}x ${it.name} — FREE`;
+        return `• 🎁 *FREE GIFT (PACK MUST):* ${qty}x ${itemName} — FREE`;
     }
-    return `• ${qty}x ${it.name} (₹${it.subtotal || (it.price * qty)})`;
+    return `• ${qty}x ${itemName} (₹${it.subtotal || (it.price * qty)})`;
 };
 
 window.showAdminToast = function(message, type = 'success', title = '') {
@@ -2283,6 +2291,12 @@ function getFinanceFilteredOrders(timeframe = window.currentRevenueTimeframe || 
     return { activePeriodLabel, filteredOrders, deliveredOrders };
 }
 
+function parseFinanceDeliveryBoy(raw) {
+    if (!raw) return { id: '', name: '', phone: '', earning: null };
+    if (typeof raw === 'object') return raw;
+    try { return JSON.parse(raw) || {}; } catch (_) { return {}; }
+}
+
 function computeOrderFinanceMetrics(ord) {
     const itemSubtotal = Number(ord.subtotal || 0);
     const discount = Number(ord.discount || 0);
@@ -2294,43 +2308,87 @@ function computeOrderFinanceMetrics(ord) {
     const recordedPaid = Number(ord.amountPaid || 0);
     const paid = recordedPaid > 0 ? recordedPaid : (ord.paymentCollectedByStore ? grandTotal : 0);
     const due = Math.max(0, grandTotal - paid);
+
+    const status = String(ord.status || 'pending').toLowerCase();
+    const isDeliveryOrder = String(ord.orderType || 'delivery').toLowerCase() === 'delivery';
+    const rider = parseFinanceDeliveryBoy(ord.deliveryBoy);
+    const riderPayout = (status === 'delivered' && isDeliveryOrder)
+        ? Math.max(0, Number(rider.earning !== undefined && rider.earning !== null ? rider.earning : delFee))
+        : 0;
+    const foodCollected = status === 'delivered'
+        ? Math.max(0, Math.min(foodAmount, paid - (paid >= delFee ? delFee : 0)))
+        : Math.max(0, Math.min(foodAmount, paid));
+
     const txs = Array.isArray(ord.paymentTransactions) ? ord.paymentTransactions : [];
     const latestMethod = txs.length ? (txs[txs.length - 1].method || ord.paymentMethod || 'cod') : (ord.paymentMethod || 'cod');
-    return { foodAmount, discount, delFee, grandTotal, paid, due, paymentMethodLabel: String(latestMethod).toUpperCase() };
+    return {
+        foodAmount,
+        discount,
+        delFee,
+        grandTotal,
+        paid,
+        due,
+        foodCollected,
+        riderPayout,
+        riderName: String(rider.name || '').trim() || (isDeliveryOrder ? 'Self / Unassigned' : 'Self Pickup'),
+        riderPhone: String(rider.phone || '').trim(),
+        isDeliveryOrder,
+        status,
+        paymentMethodLabel: String(latestMethod).toUpperCase()
+    };
 }
 
 window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
     const isDashboardScope = metricKey === 'dashboard_revenue';
     const timeframe = isDashboardScope ? 'all' : (window.currentRevenueTimeframe || 'daily');
-    const { activePeriodLabel, deliveredOrders } = getFinanceFilteredOrders(timeframe);
+    const { activePeriodLabel, filteredOrders, deliveredOrders } = getFinanceFilteredOrders(timeframe);
 
     const METRIC_META = {
         dashboard_revenue: { title: '💰 Total Revenue Breakdown (All Delivered Orders)', empty: 'No delivered orders recorded yet.' },
         food_revenue: { title: '💰 Food Revenue (Net) — Order Breakdown', empty: 'No delivered orders in this timeframe.' },
         delivered_orders: { title: '🛍️ Delivered Orders Breakdown', empty: 'No delivered orders in this timeframe.' },
         food_aov: { title: '📊 Food Average Order Value (AOV) Breakdown', empty: 'No delivered orders to compute AOV in this timeframe.' },
-        billed_sales: { title: '🛵 Billed Sales & Delivery Fees Breakdown', empty: 'No billed delivered orders in this timeframe.' },
-        payments_received: { title: '✓ Payments Received — Collections Breakdown', empty: 'No customer payments collected in this timeframe.' },
-        outstanding_due: { title: '! Outstanding Due — Unpaid / Partial Bills', empty: 'All delivered bills in this period are 100% settled (₹0 due)!' }
+        billed_sales: { title: '🧾 Billed Sales & Delivery Fees Breakdown', empty: 'No billed delivered orders in this timeframe.' },
+        payments_received: { title: '✓ Payments Received — Store Food Revenue Collections', empty: 'No completed food collections in this timeframe.' },
+        delivery_boys: { title: '🛵 Paid to Delivery Boys — Rider Payout Register', empty: 'No delivered orders with delivery boy fees in this timeframe.' },
+        outstanding_due: { title: '! Outstanding Due — Pending Before Delivery / Pickup', empty: 'Zero pending bills — every active and delivered order is settled!' }
     };
     const meta = METRIC_META[metricKey] || METRIC_META.food_revenue;
 
     let matchingOrders = deliveredOrders;
     if (metricKey === 'payments_received') {
-        matchingOrders = deliveredOrders.filter(o => computeOrderFinanceMetrics(o).paid > 0);
+        matchingOrders = deliveredOrders.filter(o => computeOrderFinanceMetrics(o).foodCollected > 0);
+    } else if (metricKey === 'delivery_boys') {
+        matchingOrders = deliveredOrders.filter(o => {
+            const m = computeOrderFinanceMetrics(o);
+            return m.isDeliveryOrder && m.riderPayout > 0;
+        });
     } else if (metricKey === 'outstanding_due') {
-        matchingOrders = deliveredOrders.filter(o => computeOrderFinanceMetrics(o).due > 0);
+        matchingOrders = filteredOrders.filter(o => {
+            const m = computeOrderFinanceMetrics(o);
+            return m.status !== 'cancelled' && m.due > 0;
+        });
     }
 
-    let sumFood = 0, sumDel = 0, sumDiscount = 0, sumGrand = 0, sumPaid = 0, sumDue = 0;
+    let sumFood = 0, sumDel = 0, sumGrand = 0, sumPaidCustomer = 0, sumFoodCollected = 0, sumRiderPayout = 0, sumDue = 0;
+    const riderSummaryMap = new Map();
     matchingOrders.forEach(o => {
         const m = computeOrderFinanceMetrics(o);
         sumFood += m.foodAmount;
         sumDel += m.delFee;
-        sumDiscount += m.discount;
         sumGrand += m.grandTotal;
-        sumPaid += m.paid;
+        sumPaidCustomer += m.paid;
+        sumFoodCollected += m.foodCollected;
+        sumRiderPayout += m.riderPayout;
         sumDue += m.due;
+
+        if (metricKey === 'delivery_boys') {
+            const rKey = `${m.riderName}__${m.riderPhone}`;
+            const cur = riderSummaryMap.get(rKey) || { name: m.riderName, phone: m.riderPhone, trips: 0, payout: 0 };
+            cur.trips += 1;
+            cur.payout += m.riderPayout;
+            riderSummaryMap.set(rKey, cur);
+        }
     });
     const avgFood = matchingOrders.length ? Math.round(sumFood / matchingOrders.length) : 0;
 
@@ -2341,24 +2399,93 @@ window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
     if (!titleEl || !bodyEl) return;
 
     titleEl.textContent = meta.title;
-    subEl.textContent = `${activePeriodLabel} • ${matchingOrders.length} matching delivered order${matchingOrders.length === 1 ? '' : 's'} (click any row to open full order details)`;
+    subEl.textContent = `${activePeriodLabel} • ${matchingOrders.length} matching order${matchingOrders.length === 1 ? '' : 's'} (click any row to inspect full order)`;
 
-    sumEl.innerHTML = `
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Orders</div><div class="fin-bk-stat-val">${matchingOrders.length}</div></div>
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Food Net (Avg ₹${avgFood})</div><div class="fin-bk-stat-val" style="color:var(--brand-gold);">₹${sumFood.toLocaleString('en-IN')}</div></div>
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Delivery Fees</div><div class="fin-bk-stat-val" style="color:var(--brand-orange);">₹${sumDel.toLocaleString('en-IN')}</div></div>
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Grand Billed</div><div class="fin-bk-stat-val">₹${sumGrand.toLocaleString('en-IN')}</div></div>
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Payments Received</div><div class="fin-bk-stat-val" style="color:#34d399;">₹${sumPaid.toLocaleString('en-IN')}</div></div>
-        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Outstanding Due</div><div class="fin-bk-stat-val" style="color:${sumDue > 0 ? '#fbbf24' : '#94a3b8'};">₹${sumDue.toLocaleString('en-IN')}</div></div>
-    `;
+    if (metricKey === 'delivery_boys') {
+        sumEl.innerHTML = `
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Delivery Orders</div><div class="fin-bk-stat-val">${matchingOrders.length}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Active Riders</div><div class="fin-bk-stat-val" style="color:var(--brand-gold);">${riderSummaryMap.size}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Paid to Delivery Boys</div><div class="fin-bk-stat-val" style="color:#fb923c;">₹${sumRiderPayout.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Order Billed Value</div><div class="fin-bk-stat-val">₹${sumGrand.toLocaleString('en-IN')}</div></div>
+        `;
+    } else if (metricKey === 'payments_received') {
+        sumEl.innerHTML = `
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Delivered Orders</div><div class="fin-bk-stat-val">${matchingOrders.length}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Customer Collected (Gross)</div><div class="fin-bk-stat-val">₹${sumPaidCustomer.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Paid to Delivery Boys</div><div class="fin-bk-stat-val" style="color:#fb923c;">− ₹${sumDel.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Store Net Food Received</div><div class="fin-bk-stat-val" style="color:#34d399;">₹${sumFoodCollected.toLocaleString('en-IN')}</div></div>
+        `;
+    } else {
+        sumEl.innerHTML = `
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Orders</div><div class="fin-bk-stat-val">${matchingOrders.length}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Food Net (Avg ₹${avgFood})</div><div class="fin-bk-stat-val" style="color:var(--brand-gold);">₹${sumFood.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Delivery Fees</div><div class="fin-bk-stat-val" style="color:#fb923c;">₹${sumDel.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Grand Billed</div><div class="fin-bk-stat-val">₹${sumGrand.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Store Food Received</div><div class="fin-bk-stat-val" style="color:#34d399;">₹${sumFoodCollected.toLocaleString('en-IN')}</div></div>
+            <div class="fin-bk-stat"><div class="fin-bk-stat-label">Pending Due</div><div class="fin-bk-stat-val" style="color:${sumDue > 0 ? '#fbbf24' : '#94a3b8'};">₹${sumDue.toLocaleString('en-IN')}</div></div>
+        `;
+    }
 
     if (matchingOrders.length === 0) {
         bodyEl.innerHTML = `
             <div style="text-align:center; padding:38px 18px; color:var(--text-muted);">
-                <div style="font-size:32px; margin-bottom:8px;">${metricKey === 'outstanding_due' ? '🎉' : '📦'}</div>
+                <div style="font-size:32px; margin-bottom:8px;">${metricKey === 'outstanding_due' ? '🎉' : '🛵'}</div>
                 <div style="font-size:14px; font-weight:700; color:#fff; margin-bottom:4px;">${meta.empty}</div>
                 <div style="font-size:12px;">Period: ${activePeriodLabel}</div>
             </div>
+        `;
+    } else if (metricKey === 'delivery_boys') {
+        const riderCardsHtml = [...riderSummaryMap.values()].sort((a, b) => b.payout - a.payout).map(r => `
+            <div style="background:rgba(249,115,22,0.08); border:1px solid rgba(249,115,22,0.28); border-radius:10px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                <div>
+                    <div style="font-weight:800; color:#fff; font-size:13.5px;">🛵 ${window.escapeAdminOrderHtml(r.name)}</div>
+                    <div style="font-size:11.5px; color:var(--text-muted);">${r.phone ? window.escapeAdminOrderHtml(r.phone) + ' • ' : ''}${r.trips} deliver${r.trips === 1 ? 'y' : 'ies'}</div>
+                </div>
+                <div style="font-size:16px; font-weight:900; color:#fb923c;">₹${r.payout.toLocaleString('en-IN')}</div>
+            </div>
+        `).join('');
+
+        bodyEl.innerHTML = `
+            <div style="padding:12px 14px; border-bottom:1px solid rgba(255,255,255,0.08);">
+                <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px; letter-spacing:0.5px;">Rider-Wise Payout Summary</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">${riderCardsHtml}</div>
+            </div>
+            <table class="finance-breakdown-table">
+                <thead>
+                    <tr>
+                        <th>Order ID</th>
+                        <th>Date / Time</th>
+                        <th>Delivery Boy</th>
+                        <th>Customer &amp; Address</th>
+                        <th>Order Total</th>
+                        <th>Delivery Fee Paid</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${matchingOrders.map(ord => {
+                        const orderId = ord._id ? String(ord._id).slice(-6).toUpperCase() : String(ord.orderId || 'LW-ORD');
+                        const dateStr = ord.createdAt ? new Date(ord.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'Today';
+                        const m = computeOrderFinanceMetrics(ord);
+                        const escId = String(ord._id || ord.orderId || '').replace(/'/g, "\\'");
+                        return `
+                            <tr onclick="window.closeModal('modal-finance-breakdown'); window.openOrderQuickModal('${escId}');" style="cursor:pointer;" title="Click to open order #${orderId}">
+                                <td style="font-family:monospace; font-weight:800; color:var(--brand-orange);">#${orderId}</td>
+                                <td style="font-size:11.5px; color:var(--text-dim); white-space:nowrap;">${dateStr}</td>
+                                <td>
+                                    <div style="font-weight:800; color:#fb923c;">${window.escapeAdminOrderHtml(m.riderName)}</div>
+                                    ${m.riderPhone ? `<div style="font-size:11px; color:var(--text-muted);">${window.escapeAdminOrderHtml(m.riderPhone)}</div>` : ''}
+                                </td>
+                                <td>
+                                    <div style="font-weight:700; color:#fff;">${window.escapeAdminOrderHtml(ord.customerName || 'Customer')}</div>
+                                    <div style="font-size:11px; color:var(--text-muted); max-width:240px;">${window.escapeAdminOrderHtml(ord.customerAddress || ord.deliveryAddress || ord.address || 'Barbil')}</div>
+                                </td>
+                                <td style="font-weight:700; color:#fff; white-space:nowrap;">₹${m.grandTotal.toLocaleString('en-IN')}</td>
+                                <td style="font-weight:900; color:#fb923c; white-space:nowrap;">₹${m.riderPayout.toLocaleString('en-IN')}</td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
         `;
     } else {
         bodyEl.innerHTML = `
@@ -2367,12 +2494,12 @@ window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
                     <tr>
                         <th>Order ID</th>
                         <th>Date / Time</th>
-                        <th>Customer & Type</th>
+                        <th>Customer &amp; Stage</th>
                         <th>Items Ordered</th>
                         <th>Food Net</th>
                         <th>Del. Fee</th>
                         <th>Grand Total</th>
-                        <th>Paid</th>
+                        <th>Store Recv.</th>
                         <th>Due</th>
                         <th>Method</th>
                     </tr>
@@ -2381,7 +2508,7 @@ window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
                     ${matchingOrders.map(ord => {
                         const orderId = ord._id ? String(ord._id).slice(-6).toUpperCase() : String(ord.orderId || 'LW-ORD');
                         const dateStr = ord.createdAt ? new Date(ord.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'Today';
-                        const itemsStr = (ord.items || []).map(it => `${it.quantity || 1}x ${it.name}`).join(', ') || 'Custom items';
+                        const itemsStr = (ord.items || []).map(it => `${it.quantity || 1}x ${window.formatAdminOrderItemDisplay(it)}`).join(', ') || 'Custom items';
                         const m = computeOrderFinanceMetrics(ord);
                         const escId = String(ord._id || ord.orderId || '').replace(/'/g, "\\'");
                         return `
@@ -2389,14 +2516,14 @@ window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
                                 <td style="font-family:monospace; font-weight:800; color:var(--brand-orange);">#${orderId}</td>
                                 <td style="font-size:11.5px; color:var(--text-dim); white-space:nowrap;">${dateStr}</td>
                                 <td>
-                                    <div style="font-weight:700; color:#fff;">${ord.customerName || 'Customer'}</div>
-                                    <div style="font-size:11px; color:var(--text-muted);">${ord.customerPhone || 'N/A'} • <span style="color:var(--brand-gold); text-transform:capitalize;">${ord.orderType || 'delivery'}</span></div>
+                                    <div style="font-weight:700; color:#fff;">${window.escapeAdminOrderHtml(ord.customerName || 'Customer')}</div>
+                                    <div style="font-size:11px; color:var(--text-muted);">${ord.customerPhone || 'N/A'} • <span style="color:var(--brand-gold); text-transform:capitalize;">${ord.orderType || 'delivery'}</span> • ${window.getAdminOrderStatusLabel(ord)}</div>
                                 </td>
-                                <td style="max-width:220px; font-size:12px; color:#e2e8f0;">${itemsStr}</td>
+                                <td style="max-width:220px; font-size:12px; color:#e2e8f0;">${window.escapeAdminOrderHtml(itemsStr)}</td>
                                 <td style="font-weight:800; color:var(--brand-gold); white-space:nowrap;">₹${m.foodAmount.toLocaleString('en-IN')}${m.discount > 0 ? ` <span style="font-size:10px; color:#94a3b8;">(-₹${m.discount})</span>` : ''}</td>
-                                <td style="color:var(--brand-orange); white-space:nowrap;">₹${m.delFee.toLocaleString('en-IN')}</td>
+                                <td style="color:#fb923c; white-space:nowrap;">₹${m.delFee.toLocaleString('en-IN')}</td>
                                 <td style="font-weight:800; color:#fff; white-space:nowrap;">₹${m.grandTotal.toLocaleString('en-IN')}</td>
-                                <td style="color:#34d399; font-weight:700; white-space:nowrap;">₹${m.paid.toLocaleString('en-IN')}</td>
+                                <td style="color:#34d399; font-weight:700; white-space:nowrap;">₹${m.foodCollected.toLocaleString('en-IN')}</td>
                                 <td style="color:${m.due > 0 ? '#fbbf24' : '#94a3b8'}; font-weight:700; white-space:nowrap;">₹${m.due.toLocaleString('en-IN')}</td>
                                 <td><span class="badge badge-open" style="font-size:10.5px;">${m.paymentMethodLabel}</span></td>
                             </tr>
@@ -2417,18 +2544,31 @@ function renderWebsiteRevenue() {
     const totalDeliveredOrders = deliveredOrders.length;
 
     let totalFoodRevenue = 0; // Pure Food Item Net Revenue (excl. delivery fee)
-    let totalDeliveryFee = 0; // Total Delivery Charges (Paid to Rider)
+    let totalDeliveryFee = 0; // Total Delivery Charges (Paid to Delivery Boys)
     let totalGrandSales = 0;  // Delivered bill value
-    let totalCollected = 0;
-    let totalOutstanding = 0;
+    let totalFoodCollected = 0;
+    let totalRiderPayout = 0;
+    let deliveredDeliveryCount = 0;
 
     deliveredOrders.forEach(o => {
         const m = computeOrderFinanceMetrics(o);
         totalFoodRevenue += m.foodAmount;
         totalDeliveryFee += m.delFee;
         totalGrandSales += m.grandTotal;
-        totalCollected += m.paid;
-        totalOutstanding += m.due;
+        totalFoodCollected += m.foodCollected;
+        totalRiderPayout += m.riderPayout;
+        if (m.isDeliveryOrder && m.riderPayout > 0) deliveredDeliveryCount += 1;
+    });
+
+    // Outstanding Due stays open for active orders awaiting Delivery / Pickup (until marked delivered) + any unpaid delivered bills
+    let totalOutstanding = 0;
+    let pendingDueCount = 0;
+    filteredOrders.forEach(o => {
+        const m = computeOrderFinanceMetrics(o);
+        if (m.status !== 'cancelled' && m.due > 0) {
+            totalOutstanding += m.due;
+            pendingDueCount += 1;
+        }
     });
 
     const foodAov = totalDeliveredOrders > 0 ? Math.round(totalFoodRevenue / totalDeliveredOrders) : 0;
@@ -2457,10 +2597,29 @@ function renderWebsiteRevenue() {
     if (elWebDelFee) elWebDelFee.textContent = `Delivery charges: ₹${totalDeliveryFee.toLocaleString('en-IN')}`;
 
     const elWebCollected = document.getElementById('fin-website-collected');
-    if (elWebCollected) elWebCollected.textContent = `₹${totalCollected.toLocaleString('en-IN')}`;
+    if (elWebCollected) elWebCollected.textContent = `₹${totalFoodCollected.toLocaleString('en-IN')}`;
+    const elWebCollectedSub = document.getElementById('fin-website-collected-sub');
+    if (elWebCollectedSub) {
+        elWebCollectedSub.textContent = totalRiderPayout > 0
+            ? `Net food sales (excl. ₹${totalRiderPayout.toLocaleString('en-IN')} rider fees)`
+            : 'Net food revenue received';
+    }
+
+    const elWebDeliveryPaid = document.getElementById('fin-website-delivery-paid');
+    if (elWebDeliveryPaid) elWebDeliveryPaid.textContent = `₹${totalRiderPayout.toLocaleString('en-IN')}`;
+    const elWebDeliverySub = document.getElementById('fin-website-delivery-sub');
+    if (elWebDeliverySub) {
+        elWebDeliverySub.textContent = `${deliveredDeliveryCount} delivery order${deliveredDeliveryCount === 1 ? '' : 's'} completed`;
+    }
 
     const elWebDue = document.getElementById('fin-website-due');
     if (elWebDue) elWebDue.textContent = `₹${totalOutstanding.toLocaleString('en-IN')}`;
+    const elWebDueSub = document.getElementById('fin-website-due-sub');
+    if (elWebDueSub) {
+        elWebDueSub.textContent = pendingDueCount > 0
+            ? `${pendingDueCount} order${pendingDueCount === 1 ? '' : 's'} awaiting delivery/pickup`
+            : 'All active & delivered bills settled';
+    }
 
     // Overall Dashboard Total KPI stays in sync with Total Delivered Orders
     const allDelivered = allOrders.filter(o => String(o.status || '').toLowerCase() === 'delivered');
@@ -2750,11 +2909,14 @@ window.switchSection = function(targetId) {
 window.toggleRestaurantGlobalStatus = async function() {
     const isCurrentlyOnline = document.getElementById('header-status-text')?.textContent.toLowerCase().includes('open');
     const newStatus = !isCurrentlyOnline;
-    
+    const payload = newStatus
+        ? { isOnline: true, offlineReason: '', offlineDuration: '', offlineUntil: '' }
+        : { isOnline: false, offlineReason: 'Temporarily closed by Admin' };
+
     try {
-        await apiCall('/settings/cloud', 'PUT', { isOnline: newStatus });
-        await apiCall('/settings/outlet', 'PUT', { isOnline: newStatus });
-        
+        await apiCall('/settings/cloud', 'PUT', payload);
+        await apiCall('/settings/outlet', 'PUT', payload);
+
         window.showAdminToast(
             newStatus ? '🟢 Restaurant is now LIVE & Accepting Orders!' : '🔴 Restaurant is now OFFLINE / Closed!',
             newStatus ? 'success' : 'warning',
@@ -5886,6 +6048,71 @@ document.getElementById('schedule-form').addEventListener('submit', async (e) =>
     }
 });
 
+function formatAdmin12HourTime(time24, fallback = '11:00 AM') {
+    if (!time24 || typeof time24 !== 'string' || !time24.includes(':')) return fallback;
+    const [h, m] = time24.split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return fallback;
+    const suffix = h >= 12 ? 'PM' : 'AM';
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+function renderDynamicScheduleSummaries(cloudDoc, outletDoc) {
+    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const istNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const todayKey = days[istNow.getDay()];
+
+    if (cloudDoc && cloudDoc.schedule) {
+        const sched = cloudDoc.schedule;
+        const todaySched = sched[todayKey] || { isOpen: true, openTime: '11:00', closeTime: '22:30' };
+        const todayOpen12 = formatAdmin12HourTime(todaySched.openTime, '11:00 AM');
+        const todayClose12 = formatAdmin12HourTime(todaySched.closeTime, '10:30 PM');
+
+        const openSlots = DAYS_OF_WEEK.filter(d => sched[d] && sched[d].isOpen !== false);
+        const allSameHours = openSlots.length === 7 && openSlots.every(d => sched[d].openTime === todaySched.openTime && sched[d].closeTime === todaySched.closeTime);
+
+        const dbHoursEl = document.getElementById('db-hours-label');
+        if (dbHoursEl) {
+            dbHoursEl.textContent = todaySched.isOpen !== false ? `${todayOpen12} - ${todayClose12}` : 'Closed Today';
+        }
+
+        const cloudSummaryEl = document.getElementById('cloud-schedule-summary');
+        if (cloudSummaryEl) {
+            if (allSameHours) {
+                cloudSummaryEl.innerHTML = `🟢 Daily: ${todayOpen12} – ${todayClose12} <span style="font-size:12px; color:var(--text-muted); font-weight:normal;">(Monday – Sunday)</span>`;
+            } else {
+                cloudSummaryEl.innerHTML = `🟢 Today (${todayKey.charAt(0).toUpperCase() + todayKey.slice(1)}): ${todaySched.isOpen !== false ? `${todayOpen12} – ${todayClose12}` : 'Closed'} <span style="font-size:12px; color:var(--text-muted); font-weight:normal;">(${openSlots.length}/7 days open)</span>`;
+            }
+        }
+
+        const cloudAutoDescEl = document.getElementById('cloud-auto-desc');
+        if (cloudAutoDescEl) {
+            cloudAutoDescEl.textContent = todaySched.isOpen !== false
+                ? `Auto opens at ${todayOpen12} & closes at ${todayClose12} IST`
+                : 'Closed today per 7-Day Schedule (IST)';
+        }
+    }
+
+    if (outletDoc && outletDoc.schedule) {
+        const oSched = outletDoc.schedule;
+        const openDays = DAYS_OF_WEEK.filter(d => oSched[d] && oSched[d].isOpen !== false);
+        const closedDays = DAYS_OF_WEEK.filter(d => !oSched[d] || oSched[d].isOpen === false);
+        const outletSummaryEl = document.getElementById('outlet-schedule-summary');
+        if (outletSummaryEl) {
+            if (openDays.length > 0) {
+                const sample = oSched[openDays[0]];
+                const oStart = formatAdmin12HourTime(sample.openTime, '07:00 AM');
+                const oEnd = formatAdmin12HourTime(sample.closeTime, '10:00 PM');
+                const closedTxt = closedDays.length > 0
+                    ? `🔴 ${closedDays.map(d => d.slice(0, 3).replace(/^./, c => c.toUpperCase())).join(', ')}: Closed`
+                    : 'All 7 Days Open';
+                outletSummaryEl.innerHTML = `<span>🟢 ${openDays.length === 7 ? 'Daily' : `${openDays.length} Days`}: ${oStart} – ${oEnd}</span><span style="color:${closedDays.length ? '#ef4444' : '#4ade80'};">${closedTxt}</span>`;
+            } else {
+                outletSummaryEl.innerHTML = `<span style="color:#ef4444;">🔴 Currently Closed on all 7 scheduled days</span>`;
+            }
+        }
+    }
+}
+
 async function loadStoreSettings() {
     try {
         const settings = await apiCall('/settings');
@@ -5899,7 +6126,7 @@ async function loadStoreSettings() {
         const cloudDoc  = settings.find(s => s.storeId === 'cloud');
         const outletDoc = settings.find(s => s.storeId === 'outlet');
         if (cloudDoc) {
-            // Cloud kitchen is the master — use its value
+            // Cloud kitchen is the master — use its live/scheduled value
             anyOnline = cloudDoc.isOnline !== false;
             if (typeof window.loadFestiveOfferEditor === 'function') {
                 window.loadFestiveOfferEditor(cloudDoc);
@@ -5911,6 +6138,8 @@ async function loadStoreSettings() {
             // Fallback: any store online
             settings.forEach(s => { if (s.isOnline) anyOnline = true; });
         }
+
+        renderDynamicScheduleSummaries(cloudDoc, outletDoc);
             
         // Populate each store's toggle controls
         settings.forEach(setting => {
@@ -5949,15 +6178,19 @@ async function loadStoreSettings() {
         const dbOrderingStatus = document.getElementById('db-ordering-status');
         const dbDeliveryStatus = document.getElementById('db-delivery-status');
 
+        const isAutoCloud = Boolean(cloudDoc && cloudDoc.autoSchedule);
+        const openHeaderText = isAutoCloud ? 'Restaurant Open (Auto)' : 'Restaurant Open';
+        const closedHeaderText = isAutoCloud ? 'Auto Closed (Schedule)' : 'Restaurant Closed';
+
         if (anyOnline) {
             if (headerSwitch) headerSwitch.checked = true;
             if (storeIndicator) storeIndicator.classList.remove('offline');
-            if (storeStatusLabel) storeStatusLabel.textContent = 'Restaurant Open';
+            if (storeStatusLabel) storeStatusLabel.textContent = openHeaderText;
             if (headerStatusPill) headerStatusPill.classList.remove('offline');
-            if (headerStatusText) headerStatusText.textContent = 'Restaurant Open';
+            if (headerStatusText) headerStatusText.textContent = openHeaderText;
             if (dbStoreStatusBadge) {
                 dbStoreStatusBadge.className = 'badge active';
-                dbStoreStatusBadge.textContent = '● Open';
+                dbStoreStatusBadge.textContent = isAutoCloud ? '● Open (Auto)' : '● Open';
             }
             if (dbTodayPill) {
                 dbTodayPill.className = 'status-badge-pill active';
@@ -5974,12 +6207,12 @@ async function loadStoreSettings() {
         } else {
             if (headerSwitch) headerSwitch.checked = false;
             if (storeIndicator) storeIndicator.classList.add('offline');
-            if (storeStatusLabel) storeStatusLabel.textContent = 'Restaurant Closed';
+            if (storeStatusLabel) storeStatusLabel.textContent = closedHeaderText;
             if (headerStatusPill) headerStatusPill.classList.add('offline');
-            if (headerStatusText) headerStatusText.textContent = 'Restaurant Closed';
+            if (headerStatusText) headerStatusText.textContent = closedHeaderText;
             if (dbStoreStatusBadge) {
                 dbStoreStatusBadge.className = 'badge cancelled';
-                dbStoreStatusBadge.textContent = '● Closed';
+                dbStoreStatusBadge.textContent = isAutoCloud ? '● Auto Closed' : '● Closed';
             }
             if (dbTodayPill) {
                 dbTodayPill.className = 'status-badge-pill danger';
@@ -6171,14 +6404,18 @@ window.confirmGoOffline = async function() {
         untilDate = new Date(now.getTime() + 2 * 60 * 60 * 1000);
     } else if (duration === 'Tomorrow, opening time') {
         untilDate.setDate(untilDate.getDate() + 1);
-        untilDate.setHours(9, 0, 0, 0);
+        const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+        const tmrKey = days[untilDate.getDay()];
+        const cloudDoc = (cachedStoreSettings || []).find(s => s.storeId === 'cloud');
+        const openStr = cloudDoc?.schedule?.[tmrKey]?.openTime || '11:00';
+        const [oh, om] = String(openStr).split(':').map(Number);
+        untilDate.setHours(Number.isFinite(oh) ? oh : 11, Number.isFinite(om) ? om : 0, 0, 0);
     } else {
         untilDate = null;
     }
 
     const payload = {
         isOnline: false,
-        autoSchedule: false,
         offlineReason: finalReason,
         offlineDuration: duration,
         offlineUntil: untilDate ? untilDate.toISOString() : '',
@@ -6221,8 +6458,7 @@ window.confirmGoOnline = async function() {
         isOnline: true,
         offlineReason: '',
         offlineDuration: '',
-        offlineUntil: '',
-        autoSchedule: false
+        offlineUntil: ''
     };
 
     try {
@@ -6256,7 +6492,7 @@ async function autoReopenIfTimePassed() {
     // Time has passed — auto go online
     console.log('[LittiWale Admin] offlineUntil has passed — auto going online');
     try {
-        const payload = { isOnline: true, offlineReason: '', offlineDuration: '', offlineUntil: '', autoSchedule: false };
+        const payload = { isOnline: true, offlineReason: '', offlineDuration: '', offlineUntil: '' };
         await apiCall('/settings/cloud', 'PUT', payload);
         await apiCall('/settings/outlet', 'PUT', payload);
         window.showAdminToast('🟢 Restaurant auto-reopened (timer expired)', 'success', 'Back Online!');
@@ -6266,7 +6502,7 @@ async function autoReopenIfTimePassed() {
     }
 }
 
-// Start
+// Start (existing 3s live poll already calls loadStoreSettings continuously while logged in)
 init();
 
 
@@ -10515,7 +10751,7 @@ window.buildThermalReceiptHTML = function(order, isPrintIframe = false) {
         <div style="display:flex; justify-content:space-between; align-items:flex-start; font-size:12px; color:#000000 !important; font-weight:800; margin-bottom:6px;">
             <div style="display:flex; align-items:flex-start; gap:6px; max-width:76%;">
                 <span style="font-weight:900; color:#000000 !important; border:1px solid #000000; padding:1px 5px; border-radius:4px; font-size:10.5px; background:#fff; flex-shrink:0;">${it.quantity || 1}x</span>
-                <span style="font-weight:800; line-height:1.3; color:#000000 !important; word-break:break-word;">${window.escapeAdminOrderHtml(it.name)}</span>
+                <span style="font-weight:800; line-height:1.3; color:#000000 !important; word-break:break-word;">${window.escapeAdminOrderHtml(window.formatAdminOrderItemDisplay(it))}</span>
             </div>
             <span style="font-weight:900; color:#000000 !important; font-size:12.5px; flex-shrink:0; margin-left:6px;">₹${it.subtotal || ((Number(it.price || 0)) * (Number(it.quantity || 1)))}</span>
         </div>
