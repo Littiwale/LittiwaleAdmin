@@ -104,6 +104,62 @@ window.formatAdminOrderItemRow = function(it) {
 window.CLOUD_KITCHEN_PICKUP_ADDRESS = 'Littiwale Cloud Kitchen, Ward No. 7, Punjabi Para, Barbil, Odisha 758035';
 window.CLOUD_KITCHEN_MAP_URL = 'https://maps.google.com/maps?q=22.1152751,85.3871145';
 
+window.isMobileWhatsAppClient = function() {
+    const ua = navigator.userAgent || '';
+    const coarseTouch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || (coarseTouch && navigator.maxTouchPoints > 0 && window.innerWidth <= 900);
+};
+
+window.normalizeWhatsAppPhone = function(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.length === 10 ? `91${digits}` : digits;
+};
+
+window.buildWhatsAppUrl = function(phone, message = '') {
+    const targetPhone = window.normalizeWhatsAppPhone(phone);
+    if (!targetPhone) return '';
+    const encoded = message ? encodeURIComponent(message) : '';
+    // Desktop WhatsApp Web corrupts multi-byte UTF-8 emojis during wa.me -> api.whatsapp.com -> web.whatsapp.com redirects.
+    if (window.isMobileWhatsAppClient()) {
+        return encoded ? `https://wa.me/${targetPhone}?text=${encoded}` : `https://wa.me/${targetPhone}`;
+    }
+    return encoded
+        ? `https://web.whatsapp.com/send?phone=${targetPhone}&text=${encoded}`
+        : `https://web.whatsapp.com/send?phone=${targetPhone}`;
+};
+
+window.openWhatsAppMessage = function(phone, message = '') {
+    const url = window.buildWhatsAppUrl(phone, message);
+    if (!url) return false;
+    window.open(url, '_blank', 'noopener');
+    return true;
+};
+
+window.copyWhatsAppMessageText = async function(message, label = 'Message') {
+    const text = String(message || '');
+    if (!text) return false;
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+        }
+        window.showAdminToast(`📋 ${label} copied with emojis — ready to paste in WhatsApp!`, 'success');
+        return true;
+    } catch (e) {
+        window.showAdminToast('Could not copy automatically — please allow clipboard permission', 'warning');
+        return false;
+    }
+};
+
 window.formatAdminWaOrderItem = function(it) {
     const qty = it.quantity || 1;
     const isGift = Boolean(it && (it.isFree || it.isFreeGift || Number(it.price) === 0));
@@ -1793,8 +1849,7 @@ window.confirmQuickOrder = async function(orderId) {
                         (isTakeaway ? `We look forward to serving you at our counter. See you shortly! ❤️\n*— Team Littiwale Barbil*` : `We will notify you the moment your food is out for delivery! ❤️\n*— Team Littiwale Barbil*`);
 
             if (rawPhone) {
-                const waUrl = `https://wa.me/91${rawPhone}?text=${encodeURIComponent(msg)}`;
-                window.open(waUrl, '_blank');
+                window.openWhatsAppMessage(`91${rawPhone}`, msg);
             }
         } else {
             const errorPayload = await res.json().catch(() => ({}));
@@ -7596,8 +7651,7 @@ window.confirmOrderAndWhatsApp = async function() {
                         `*🔴 Live Order Tracking & Bill:* ${trackingLink}\n\n` +
                         (isTakeaway ? `We look forward to serving you at our counter. See you shortly! ❤️\n*— Team Littiwale Barbil*` : `We will notify you the moment your food is out for delivery! ❤️\n*— Team Littiwale Barbil*`);
 
-            const whatsappUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`;
-            window.open(whatsappUrl, '_blank');
+            window.openWhatsAppMessage(`91${cleanPhone}`, msg);
         } else {
             const errorPayload = await res.json().catch(() => ({}));
             const savedMessage = paymentSaved ? 'Payment saved, but order confirmation failed: ' : discountApplied ? 'Discount saved, but order confirmation failed: ' : '';
@@ -8252,8 +8306,7 @@ window.sendDeliveryBoyDispatchWhatsApp = function() {
                  `⚠️ *Please deliver steaming hot, safely & verify customer phone before handover!* 🚀`;
 
     const cleanRiderPhone = String(rider.phone).replace(/\D/g, '').slice(-10);
-    const waUrl = `https://wa.me/91${cleanRiderPhone}?text=${encodeURIComponent(slip)}`;
-    window.open(waUrl, '_blank');
+    window.openWhatsAppMessage(`91${cleanRiderPhone}`, slip);
     window.showAdminToast(`📲 Dispatch slip opened for ${rider.name}!`, 'success');
 };
 
@@ -8291,8 +8344,7 @@ window.sendCustomerDispatchWhatsApp = function() {
                 `*— Team Littiwale Barbil*`;
 
     if (cleanCustPhone) {
-        const waUrl = `https://wa.me/91${cleanCustPhone}?text=${encodeURIComponent(msg)}`;
-        window.open(waUrl, '_blank');
+        window.openWhatsAppMessage(`91${cleanCustPhone}`, msg);
         window.showAdminToast(`💬 "Out for Delivery" note opened for Customer!`, 'success');
     } else {
         window.showAdminToast('Customer phone number unavailable', 'warning');
@@ -8359,8 +8411,7 @@ window.sendTakeawayReadyWhatsApp = function(orderId) {
                 `*— Team Littiwale Barbil*`;
 
     if (cleanCustPhone) {
-        const waUrl = `https://wa.me/91${cleanCustPhone}?text=${encodeURIComponent(msg)}`;
-        window.open(waUrl, '_blank');
+        window.openWhatsAppMessage(`91${cleanCustPhone}`, msg);
         window.showAdminToast(`💬 "Ready for Pickup" alert opened for ${custName}!`, 'success');
     } else {
         window.showAdminToast('Customer phone number unavailable', 'warning');
@@ -8458,6 +8509,9 @@ window.openThankYouWhatsAppChoiceModal = function(orderId = null, targetPhoneOve
                     <button type="button" id="tywa-send-btn" class="btn btn-primary" style="width:100%; background:#16a34a; border:none; font-weight:800; padding:12px;">
                         📲 Send Thank You (Without PIN)
                     </button>
+                    <button type="button" id="tywa-copy-btn" class="btn btn-secondary" style="width:100%; border:1px solid rgba(37,211,102,0.35); color:#86efac; font-weight:700;">
+                        📋 Copy Message (Emoji-Safe)
+                    </button>
                     <button type="button" class="btn btn-secondary" style="width:100%;" onclick="window.closeModal('thank-you-whatsapp-choice-modal')">Cancel</button>
                 </div>
             </div>
@@ -8531,8 +8585,7 @@ window.openThankYouWhatsAppChoiceModal = function(orderId = null, targetPhoneOve
                 pin: customerPin,
                 loginPhone: accountPhone
             });
-            const waUrl = `https://wa.me/91${cleanWaPhone}?text=${encodeURIComponent(msg)}`;
-            window.open(waUrl, '_blank');
+            window.openWhatsAppMessage(`91${cleanWaPhone}`, msg);
             if (typeof window.closeModal === 'function') {
                 window.closeModal('thank-you-whatsapp-choice-modal');
             } else {
@@ -8544,6 +8597,30 @@ window.openThankYouWhatsAppChoiceModal = function(orderId = null, targetPhoneOve
                     : `📲 "Thank You & Review" note opened for ${custName}!`,
                 'success'
             );
+        };
+    }
+
+    const copyBtn = document.getElementById('tywa-copy-btn');
+    if (copyBtn) {
+        copyBtn.onclick = async () => {
+            const includePin = Boolean(withRadio && withRadio.checked);
+            let customerPin = '';
+            if (includePin) {
+                const authPin = sessionStorage.getItem('adminPin') || localStorage.getItem('adminPin') || '1234';
+                try {
+                    const res = await fetch(`${API_URL}/customers/lookup-pin?phone=${encodeURIComponent(accountPhone)}`, {
+                        headers: { 'x-admin-pin': authPin, 'x-pin': authPin }
+                    });
+                    const pinData = await res.json().catch(() => ({}));
+                    if (res.ok && pinData.pin) customerPin = String(pinData.pin).trim();
+                } catch (_) {}
+            }
+            const msg = window.buildCustomerDeliveredWhatsAppMessage(order, {
+                includePin,
+                pin: customerPin,
+                loginPhone: accountPhone
+            });
+            await window.copyWhatsAppMessageText(msg, 'Thank You message');
         };
     }
 
@@ -8667,7 +8744,7 @@ window.executeWhatsAppAction = function(actionType) {
             `Please prepare this order. Customer and order details are included for any further handoff.\n\n` +
             `*— Littiwale Orders Desk*`;
 
-        window.open(`https://wa.me/${recipient}?text=${encodeURIComponent(kitchenMessage)}`, '_blank');
+        window.openWhatsAppMessage(recipient, kitchenMessage);
         closeModal('order-whatsapp-action-modal');
         window.showAdminToast(`Kitchen order message opened for #${shortId}`, 'success');
         return;
@@ -8698,7 +8775,7 @@ window.executeWhatsAppAction = function(actionType) {
     let msg = '';
 
     if (actionType === 'direct') {
-        window.open(`https://wa.me/91${cleanPhone}`, '_blank');
+        window.openWhatsAppMessage(`91${cleanPhone}`);
         closeModal('order-whatsapp-action-modal');
         window.showAdminToast(`💬 Direct WhatsApp chat opened for ${custName}!`, 'success');
         return;
@@ -8770,8 +8847,7 @@ window.executeWhatsAppAction = function(actionType) {
     }
 
     if (msg) {
-        const waUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`;
-        window.open(waUrl, '_blank');
+        window.openWhatsAppMessage(`91${cleanPhone}`, msg);
         closeModal('order-whatsapp-action-modal');
         window.showAdminToast(`📲 WhatsApp message opened for ${custName}!`, 'success');
     }
@@ -8987,8 +9063,7 @@ window.executeOrderCancellation = async function() {
                                       `We sincerely apologize for the inconvenience caused. If you have already completed an online payment, our team will initiate your refund promptly.\n\n` +
                                       `For any queries or direct assistance, please reply to this WhatsApp message. Thank you for your understanding! 🙏`;
 
-                    const waUrl = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(cancelMsg)}`;
-                    window.open(waUrl, '_blank');
+                    window.openWhatsAppMessage(`91${cleanPhone}`, cancelMsg);
                 }
             }
         } else {
@@ -9784,6 +9859,9 @@ window.showAdminOrderCreatedShareModal = function(resData, orderMeta) {
                     <button type="button" id="aocs-wa-btn" class="btn btn-primary" style="width:100%; background:#16a34a; border:none; font-weight:800; padding:12px;">
                         📲 Send Order Details on WhatsApp
                     </button>
+                    <button type="button" id="aocs-copy-btn" class="btn btn-secondary" style="width:100%; border:1px solid rgba(37,211,102,0.35); color:#86efac; font-weight:700;">
+                        📋 Copy Message (Emoji-Safe)
+                    </button>
                     <button type="button" class="btn btn-secondary" style="width:100%;" onclick="window.closeModal('admin-order-created-share-modal')">
                         Done / Close
                     </button>
@@ -9830,30 +9908,37 @@ window.showAdminOrderCreatedShareModal = function(resData, orderMeta) {
         `;
     }
 
+    const buildCreatedShareMsg = () => {
+        const waItems = finalItems.map(it => window.formatAdminWaOrderItem(it)).join('\n');
+        const locText = isTakeaway
+            ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}`
+            : `*📍 Delivery Address:* ${orderMeta.fullAddress}`;
+        const pinBlock = (isNewCust && pin)
+            ? `\n\n🔐 *YOUR LITTIWALE ACCOUNT IS READY!*\n• Website: ${baseUrl}\n• Login Mobile: ${cleanPhone}\n• Login PIN: *${pin}*\n• Login Link: ${loginLink}\n👉 Agli baar aap seedha website par apne mobile number aur is PIN se login karke fast direct order & live track kar sakte hain!`
+            : `\n\n👉 Agli baar aap seedha *${baseUrl}* par apna mobile number daalkar directly order & track kar sakte hain!`;
+
+        return `*✅ ORDER CONFIRMED — LITTIWALE BARBIL*\n\n` +
+            `Hi *${orderMeta.name}*,\n` +
+            `Your order *#${shortId}* is confirmed! 👨‍🍳🔥\n\n` +
+            `${locText}\n\n` +
+            `*📋 Order Items:*\n${waItems}\n\n` +
+            `*👉 Grand Total:* ₹${orderMeta.grandTotal} (${orderMeta.paymentMethod})\n` +
+            `*🔴 Live Track Order:* ${trackingLink}` +
+            pinBlock +
+            `\n\n*— Team Littiwale Barbil*`;
+    };
+
     const waBtn = document.getElementById('aocs-wa-btn');
     if (waBtn) {
         waBtn.textContent = (isNewCust && pin) ? '📲 Send Order + Login PIN on WhatsApp' : '📲 Send Order Details on WhatsApp';
         waBtn.onclick = () => {
-            const waItems = finalItems.map(it => window.formatAdminWaOrderItem(it)).join('\n');
-            const locText = isTakeaway
-                ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}`
-                : `*📍 Delivery Address:* ${orderMeta.fullAddress}`;
-            const pinBlock = (isNewCust && pin)
-                ? `\n\n🔐 *YOUR LITTIWALE ACCOUNT IS READY!*\n• Website: ${baseUrl}\n• Login Mobile: ${cleanPhone}\n• Login PIN: *${pin}*\n• Login Link: ${loginLink}\n👉 Agli baar aap seedha website par apne mobile number aur is PIN se login karke fast direct order & live track kar sakte hain!`
-                : `\n\n👉 Agli baar aap seedha *${baseUrl}* par apna mobile number daalkar directly order & track kar sakte hain!`;
-
-            const msg = `*✅ ORDER CONFIRMED — LITTIWALE BARBIL*\n\n` +
-                `Hi *${orderMeta.name}*,\n` +
-                `Your order *#${shortId}* is confirmed! 👨‍🍳🔥\n\n` +
-                `${locText}\n\n` +
-                `*📋 Order Items:*\n${waItems}\n\n` +
-                `*👉 Grand Total:* ₹${orderMeta.grandTotal} (${orderMeta.paymentMethod})\n` +
-                `*🔴 Live Track Order:* ${trackingLink}` +
-                pinBlock +
-                `\n\n*— Team Littiwale Barbil*`;
-
-            window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+            window.openWhatsAppMessage(`91${cleanPhone}`, buildCreatedShareMsg());
         };
+    }
+
+    const aocsCopyBtn = document.getElementById('aocs-copy-btn');
+    if (aocsCopyBtn) {
+        aocsCopyBtn.onclick = () => window.copyWhatsAppMessageText(buildCreatedShareMsg(), 'Order confirmation message');
     }
 
     if (typeof window.openModal === 'function') {
