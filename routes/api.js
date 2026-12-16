@@ -1083,12 +1083,26 @@ router.delete('/menu/:id', checkPin, async (req, res) => {
 // ==========================================
 // ANNOUNCEMENT ROUTES (Supabase PostgreSQL + Storage)
 // ==========================================
+let announcementColumnsReady;
+function ensureAnnouncementColumns() {
+    if (!announcementColumnsReady) {
+        announcementColumnsReady = supabaseDb.query(
+            `ALTER TABLE announcements ADD COLUMN IF NOT EXISTS "displayOrder" INTEGER NOT NULL DEFAULT 0`
+        ).catch(err => {
+            announcementColumnsReady = null;
+            console.warn('Could not verify announcement displayOrder column:', err.message);
+        });
+    }
+    return announcementColumnsReady;
+}
+
 router.get('/announcements/public', async (req, res) => {
     try {
+        await ensureAnnouncementColumns();
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
-        const sbRes = await supabaseDb.query('SELECT id, _id, title, description, "isAvailable", "createdAt" FROM announcements WHERE "isAvailable" = true ORDER BY id DESC');
+        const sbRes = await supabaseDb.query('SELECT id, _id, title, description, "displayOrder", "isAvailable", "createdAt" FROM announcements WHERE "isAvailable" = true ORDER BY "displayOrder" ASC, id DESC');
         res.json(sbRes.rows || []);
     } catch (err) {
         res.json([]);
@@ -1097,10 +1111,11 @@ router.get('/announcements/public', async (req, res) => {
 
 router.get('/announcements', async (req, res) => {
     try {
+        await ensureAnnouncementColumns();
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
-        const sbRes = await supabaseDb.query('SELECT * FROM announcements ORDER BY id DESC');
+        const sbRes = await supabaseDb.query('SELECT * FROM announcements ORDER BY "displayOrder" ASC, id DESC');
         const masked = (sbRes.rows || []).map(a => ({
             ...a,
             image: maskSupabaseUrl(a.image)
@@ -1113,6 +1128,7 @@ router.get('/announcements', async (req, res) => {
 
 router.post('/announcements', checkPin, async (req, res) => {
     try {
+        await ensureAnnouncementColumns();
         const payload = { ...req.body };
         if (payload.image && payload.image.startsWith('data:image/')) {
             payload.image = await uploadBase64ToSupabase(payload.image, 'announcements', 'banners');
@@ -1120,11 +1136,18 @@ router.post('/announcements', checkPin, async (req, res) => {
         const newId = payload._id || `ann_${Date.now()}`;
         payload._id = newId;
 
+        let displayOrder = payload.displayOrder !== undefined ? Number(payload.displayOrder) : null;
+        if (displayOrder === null || !Number.isFinite(displayOrder)) {
+            const minRes = await supabaseDb.query(`SELECT COALESCE(MIN("displayOrder"), 1) - 1 AS next_order FROM announcements`);
+            displayOrder = Number(minRes.rows?.[0]?.next_order ?? 0);
+        }
+        payload.displayOrder = displayOrder;
+
         await supabaseDb.query(
-            `INSERT INTO announcements (_id, title, description, image, "isAvailable")
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (_id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, image = EXCLUDED.image, "isAvailable" = EXCLUDED."isAvailable"`,
-            [newId, payload.title || '', payload.description || '', payload.image || '', payload.isAvailable !== false]
+            `INSERT INTO announcements (_id, title, description, image, "isAvailable", "displayOrder")
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (_id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, image = EXCLUDED.image, "isAvailable" = EXCLUDED."isAvailable", "displayOrder" = EXCLUDED."displayOrder"`,
+            [newId, payload.title || '', payload.description || '', payload.image || '', payload.isAvailable !== false, displayOrder]
         );
 
         console.log(`✅ Announcement "${payload.title}" saved to Supabase PostgreSQL!`);
@@ -1134,8 +1157,38 @@ router.post('/announcements', checkPin, async (req, res) => {
     }
 });
 
+router.put('/announcements/reorder', checkPin, async (req, res) => {
+    let client;
+    try {
+        await ensureAnnouncementColumns();
+        const orderedIds = Array.isArray(req.body?.orderedIds)
+            ? req.body.orderedIds.map(id => String(id || '').trim()).filter(Boolean)
+            : [];
+        if (orderedIds.length === 0) {
+            return res.status(400).json({ success: false, error: 'orderedIds array is required' });
+        }
+
+        client = await supabaseDb.pool.connect();
+        await client.query('BEGIN');
+        for (let i = 0; i < orderedIds.length; i++) {
+            await client.query(
+                `UPDATE announcements SET "displayOrder" = $1 WHERE _id = $2 OR id::text = $2`,
+                [i, orderedIds[i]]
+            );
+        }
+        await client.query('COMMIT');
+        res.json({ success: true, orderedIds });
+    } catch (err) {
+        if (client) await client.query('ROLLBACK').catch(() => {});
+        res.status(400).json({ success: false, error: err.message });
+    } finally {
+        if (client) client.release();
+    }
+});
+
 router.put('/announcements/:id', checkPin, async (req, res) => {
     try {
+        await ensureAnnouncementColumns();
         const payload = { ...req.body };
         if (payload.image && payload.image.startsWith('data:image/')) {
             payload.image = await uploadBase64ToSupabase(payload.image, 'announcements', 'banners');
@@ -1146,12 +1199,6 @@ router.put('/announcements/:id', checkPin, async (req, res) => {
         const updates = [];
         const values = [];
         let idx = 1;
-
-        // Older Supabase order tables may not have the newer dispatch metadata columns yet.
-        const columnResult = await supabaseDb.query(
-            `SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'`
-        );
-        const orderColumns = new Set((columnResult.rows || []).map(row => row.column_name));
 
         if (payload.title !== undefined) {
             updates.push(`title = $${idx++}`);
@@ -1168,6 +1215,10 @@ router.put('/announcements/:id', checkPin, async (req, res) => {
         if (isAvail !== undefined) {
             updates.push(`"isAvailable" = $${idx++}`);
             values.push(Boolean(isAvail));
+        }
+        if (payload.displayOrder !== undefined && Number.isFinite(Number(payload.displayOrder))) {
+            updates.push(`"displayOrder" = $${idx++}`);
+            values.push(Number(payload.displayOrder));
         }
 
         if (updates.length > 0) {

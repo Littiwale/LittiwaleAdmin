@@ -4848,6 +4848,38 @@ document.getElementById('announcement-image').addEventListener('change', async (
     }
 });
 
+let draggedAnnouncementIndex = null;
+
+async function persistAnnouncementOrder() {
+    const list = window.cachedAnnouncements || [];
+    const orderedIds = list.map(a => String(a._id || a.id || '')).filter(Boolean);
+    if (orderedIds.length === 0) return;
+    try {
+        const res = await apiCall('/announcements/reorder', 'PUT', { orderedIds });
+        if (res && res.success) {
+            window.showAdminToast('✅ Banner order saved & synced to website!', 'success');
+            if (typeof renderDynamicDashboard === 'function') renderDynamicDashboard();
+        } else {
+            throw new Error((res && res.error) || 'Failed to save banner order');
+        }
+    } catch (err) {
+        window.showAdminToast(err.message || 'Could not save banner order', 'error');
+        loadAnnouncements();
+    }
+}
+
+window.moveAnnouncement = function(id, delta) {
+    const list = window.cachedAnnouncements || [];
+    const fromIdx = list.findIndex(a => String(a._id || a.id) === String(id));
+    if (fromIdx === -1) return;
+    const toIdx = fromIdx + delta;
+    if (toIdx < 0 || toIdx >= list.length) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+    window.renderAnnouncements(document.getElementById('global-search-input')?.value || '');
+    persistAnnouncementOrder();
+};
+
 window.renderAnnouncements = function(filterQuery = '') {
     const container = document.getElementById('announcements-list-container');
     if (!container) return;
@@ -4860,39 +4892,91 @@ window.renderAnnouncements = function(filterQuery = '') {
         container.innerHTML = `<div style="color:#6b7280; text-align:center; padding:20px;">No announcements found${q ? ` matching "${q}"` : ''}.</div>`;
         return;
     }
+    const canReorder = !q && items.length > 1;
     container.innerHTML = '';
     items.forEach((item, index) => {
+        const itemId = String(item._id || item.id);
         const row = document.createElement('div');
+        row.draggable = canReorder;
+        row.dataset.annIndex = String(index);
         row.style.display = 'flex';
         row.style.alignItems = 'center';
-        row.style.gap = '16px';
+        row.style.flexWrap = 'wrap';
+        row.style.gap = '14px';
         row.style.padding = '12px';
         row.style.background = '#1a1c23';
         row.style.borderRadius = '12px';
         row.style.border = '1px solid #2e3140';
+        row.style.transition = 'border-color 0.15s ease, opacity 0.15s ease';
+
+        if (canReorder) {
+            row.addEventListener('dragstart', (e) => {
+                draggedAnnouncementIndex = index;
+                row.style.opacity = '0.55';
+                if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(index));
+                }
+            });
+            row.addEventListener('dragend', () => {
+                draggedAnnouncementIndex = null;
+                row.style.opacity = '1';
+                container.querySelectorAll('[data-ann-index]').forEach(el => {
+                    el.style.borderColor = '#2e3140';
+                });
+            });
+            row.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                row.style.borderColor = '#f97316';
+            });
+            row.addEventListener('dragleave', () => {
+                row.style.borderColor = '#2e3140';
+            });
+            row.addEventListener('drop', (e) => {
+                e.preventDefault();
+                row.style.borderColor = '#2e3140';
+                const targetIdx = index;
+                const fromIdx = draggedAnnouncementIndex !== null
+                    ? draggedAnnouncementIndex
+                    : Number(e.dataTransfer?.getData('text/plain'));
+                if (!Number.isInteger(fromIdx) || fromIdx === targetIdx || fromIdx < 0 || fromIdx >= items.length) return;
+                const list = window.cachedAnnouncements || [];
+                const [moved] = list.splice(fromIdx, 1);
+                list.splice(targetIdx, 0, moved);
+                window.renderAnnouncements(document.getElementById('global-search-input')?.value || '');
+                persistAnnouncementOrder();
+            });
+        }
 
         const isActive = item.isAvailable !== false && item.isActive !== false;
         let expiryText = 'NO EXPIRY';
         if (item.expiry) {
             expiryText = new Date(item.expiry).toLocaleDateString('en-GB');
         }
+        const isFirst = index === 0;
+        const isLast = index === items.length - 1;
 
         row.innerHTML = `
-            <div style="width:24px; text-align:center; color:#4b5563; font-weight:800; font-size:12px;">≡</div>
+            <div title="${canReorder ? 'Drag to reorder' : ''}" style="width:26px; text-align:center; color:${canReorder ? '#94a3b8' : '#4b5563'}; font-weight:900; font-size:16px; cursor:${canReorder ? 'grab' : 'default'}; user-select:none;">≡</div>
             <div style="width:120px; height:68px; background:#12141b; border-radius:8px; overflow:hidden; border:1px solid #252830; flex-shrink:0;">
                 ${item.image ? `<img src="${item.image}" style="width:100%; height:100%; object-fit:cover;">` : `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#4b5563; font-size:10px;">NO IMAGE</div>`}
             </div>
-            <div style="flex:1;">
+            <div style="flex:1; min-width:160px;">
                 <h4 style="margin:0 0 6px 0; font-size:15px; font-weight:800; color:#fff;">${item.title || '(No title)'}</h4>
-                <div style="display:flex; align-items:center; gap:8px;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="background:${isActive ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)'}; color:${isActive ? '#22c55e' : '#ef4444'}; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:800; text-transform:uppercase;">${isActive ? 'Live' : 'Hidden'}</span>
                     <span style="color:#6b7280; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:1px;">ENDS: ${expiryText}</span>
-                    <span style="color:#4b5563; font-size:10px; font-weight:800;">#${items.length - index}</span>
+                    <span style="color:#f59e0b; font-size:10px; font-weight:800;">#${index + 1}${index === 0 ? ' (First)' : ''}</span>
                 </div>
             </div>
-            <div style="display:flex; gap:8px;">
-                <button onclick="window.toggleAnnouncement('${item._id || item.id}', ${isActive})" style="padding:8px 16px; background:${isActive ? 'rgba(255,255,255,0.05)' : 'rgba(34,197,94,0.15)'}; border:1px solid ${isActive ? '#2e3140' : '#22c55e'}; color:${isActive ? '#e5e7eb' : '#4ade80'}; border-radius:8px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:1px; cursor:pointer; transition:all 0.15s;">${isActive ? 'HIDE' : 'SHOW'}</button>
-                <button onclick="window.deleteAnnouncement('${item._id || item.id}')" style="padding:8px 16px; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.2); color:#ef4444; border-radius:8px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:1px; cursor:pointer; transition:all 0.15s;">DELETE</button>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                ${!q && items.length > 1 ? `
+                    <button type="button" title="Move Up" onclick="window.moveAnnouncement('${itemId}', -1)" ${isFirst ? 'disabled' : ''} style="padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid #2e3140; color:${isFirst ? '#4b5563' : '#f8fafc'}; border-radius:8px; font-size:12px; font-weight:900; cursor:${isFirst ? 'not-allowed' : 'pointer'};">↑</button>
+                    <button type="button" title="Move Down" onclick="window.moveAnnouncement('${itemId}', 1)" ${isLast ? 'disabled' : ''} style="padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid #2e3140; color:${isLast ? '#4b5563' : '#f8fafc'}; border-radius:8px; font-size:12px; font-weight:900; cursor:${isLast ? 'not-allowed' : 'pointer'};">↓</button>
+                ` : ''}
+                <button type="button" onclick="window.toggleAnnouncement('${itemId}', ${isActive})" style="padding:8px 14px; background:${isActive ? 'rgba(255,255,255,0.05)' : 'rgba(34,197,94,0.15)'}; border:1px solid ${isActive ? '#2e3140' : '#22c55e'}; color:${isActive ? '#e5e7eb' : '#4ade80'}; border-radius:8px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:1px; cursor:pointer; transition:all 0.15s;">${isActive ? 'HIDE' : 'SHOW'}</button>
+                <button type="button" onclick="window.deleteAnnouncement('${itemId}')" style="padding:8px 14px; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.2); color:#ef4444; border-radius:8px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:1px; cursor:pointer; transition:all 0.15s;">DELETE</button>
             </div>
         `;
         container.appendChild(row);
