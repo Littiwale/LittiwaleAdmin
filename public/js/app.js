@@ -3907,10 +3907,11 @@ function renderMenuGrid(searchQuery = '') {
             const header = document.createElement('div');
             header.style.display = 'flex';
             header.style.alignItems = 'center';
+            header.style.flexWrap = 'wrap';
             header.style.gap = '12px';
             header.style.marginBottom = '16px';
             header.innerHTML = `
-                <div style="display:flex; align-items:center; gap:8px;">
+                <div style="display:flex; align-items:center; gap:8px; min-width:0; flex-wrap:wrap;">
                     ${orderStr}
                     <h3 style="font-size:18px; font-weight:800; color:#fff; margin:0;">${category}</h3>
                 </div>
@@ -3955,7 +3956,7 @@ function renderMenuGrid(searchQuery = '') {
 
                 const grid = document.createElement('div');
                 grid.style.display = 'grid';
-                grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(280px, 1fr))';
+                grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))';
                 grid.style.gap = '20px';
 
                 subcategoryItems.forEach(item => {
@@ -4622,6 +4623,8 @@ async function loadCategories() {
                     row.style.display = 'flex';
                     row.style.alignItems = 'center';
                     row.style.justifyContent = 'space-between';
+                    row.style.flexWrap = 'wrap';
+                    row.style.gap = '10px';
                     row.style.background = '#1a1c23';
                     row.style.border = '1px solid #2e3140';
                     row.style.borderRadius = '8px';
@@ -4633,12 +4636,12 @@ async function loadCategories() {
                     else if (item.locationAvailability === 'outlet_only') { locBadge = '🏪 Outlet'; locColor = '#34d399'; }
 
                     row.innerHTML = `
-                        <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1; min-width:0;">
                             <span style="color:#9ca3af; font-size:12px; font-weight:800; background:#12141b; padding:4px 8px; border-radius:6px; border:1px solid #252830;">#${item.displayOrder}</span>
-                            <strong style="color:#fff; font-size:14px;">${item.parentId ? '↳ ' : ''}${item.parentId ? (items.find(parent => parent._id === item.parentId)?.name || '') + ' / ' : ''}${item.name}</strong>
+                            <strong style="color:#fff; font-size:14px; word-break:break-word;">${item.parentId ? '↳ ' : ''}${item.parentId ? (items.find(parent => parent._id === item.parentId)?.name || '') + ' / ' : ''}${item.name}</strong>
                             <span style="font-size:10px; font-weight:800; text-transform:uppercase; color:${locColor}; background:rgba(255,255,255,0.05); padding:2px 6px; border-radius:4px;">${locBadge}</span>
                         </div>
-                        <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
                             <label class="switch" style="transform: scale(0.7); margin: 0;" title="Toggle Stock for Entire Category">
                                 <input type="checkbox" onchange="toggleCategoryStock('${item._id}', this.checked)" ${item.isAvailable !== false ? 'checked' : ''}>
                                 <span class="slider round"></span>
@@ -4897,17 +4900,9 @@ window.renderAnnouncements = function(filterQuery = '') {
     items.forEach((item, index) => {
         const itemId = String(item._id || item.id);
         const row = document.createElement('div');
+        row.className = 'announcement-row-card';
         row.draggable = canReorder;
         row.dataset.annIndex = String(index);
-        row.style.display = 'flex';
-        row.style.alignItems = 'center';
-        row.style.flexWrap = 'wrap';
-        row.style.gap = '14px';
-        row.style.padding = '12px';
-        row.style.background = '#1a1c23';
-        row.style.borderRadius = '12px';
-        row.style.border = '1px solid #2e3140';
-        row.style.transition = 'border-color 0.15s ease, opacity 0.15s ease';
 
         if (canReorder) {
             row.addEventListener('dragstart', (e) => {
@@ -4958,19 +4953,21 @@ window.renderAnnouncements = function(filterQuery = '') {
         const isLast = index === items.length - 1;
 
         row.innerHTML = `
-            <div title="${canReorder ? 'Drag to reorder' : ''}" style="width:26px; text-align:center; color:${canReorder ? '#94a3b8' : '#4b5563'}; font-weight:900; font-size:16px; cursor:${canReorder ? 'grab' : 'default'}; user-select:none;">≡</div>
-            <div style="width:120px; height:68px; background:#12141b; border-radius:8px; overflow:hidden; border:1px solid #252830; flex-shrink:0;">
-                ${item.image ? `<img src="${item.image}" style="width:100%; height:100%; object-fit:cover;">` : `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#4b5563; font-size:10px;">NO IMAGE</div>`}
-            </div>
-            <div style="flex:1; min-width:160px;">
-                <h4 style="margin:0 0 6px 0; font-size:15px; font-weight:800; color:#fff;">${item.title || '(No title)'}</h4>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <span style="background:${isActive ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)'}; color:${isActive ? '#22c55e' : '#ef4444'}; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:800; text-transform:uppercase;">${isActive ? 'Live' : 'Hidden'}</span>
-                    <span style="color:#6b7280; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:1px;">ENDS: ${expiryText}</span>
-                    <span style="color:#f59e0b; font-size:10px; font-weight:800;">#${index + 1}${index === 0 ? ' (First)' : ''}</span>
+            <div class="ann-row-main">
+                <div class="ann-drag-handle" title="${canReorder ? 'Drag to reorder' : ''}" style="color:${canReorder ? '#94a3b8' : '#4b5563'}; cursor:${canReorder ? 'grab' : 'default'};">≡</div>
+                <div class="ann-thumb-box">
+                    ${item.image ? `<img src="${item.image}" style="width:100%; height:100%; object-fit:cover;">` : `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#4b5563; font-size:10px;">NO IMAGE</div>`}
+                </div>
+                <div class="ann-meta-box">
+                    <h4 class="ann-meta-title">${item.title || '(No title)'}</h4>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="background:${isActive ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)'}; color:${isActive ? '#22c55e' : '#ef4444'}; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:800; text-transform:uppercase;">${isActive ? 'Live' : 'Hidden'}</span>
+                        <span style="color:#6b7280; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:1px;">ENDS: ${expiryText}</span>
+                        <span style="color:#f59e0b; font-size:10px; font-weight:800;">#${index + 1}${index === 0 ? ' (First)' : ''}</span>
+                    </div>
                 </div>
             </div>
-            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <div class="ann-row-actions">
                 ${!q && items.length > 1 ? `
                     <button type="button" title="Move Up" onclick="window.moveAnnouncement('${itemId}', -1)" ${isFirst ? 'disabled' : ''} style="padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid #2e3140; color:${isFirst ? '#4b5563' : '#f8fafc'}; border-radius:8px; font-size:12px; font-weight:900; cursor:${isFirst ? 'not-allowed' : 'pointer'};">↑</button>
                     <button type="button" title="Move Down" onclick="window.moveAnnouncement('${itemId}', 1)" ${isLast ? 'disabled' : ''} style="padding:8px 10px; background:rgba(255,255,255,0.05); border:1px solid #2e3140; color:${isLast ? '#4b5563' : '#f8fafc'}; border-radius:8px; font-size:12px; font-weight:900; cursor:${isLast ? 'not-allowed' : 'pointer'};">↓</button>
@@ -5083,7 +5080,7 @@ window.renderFestiveTierRows = function() {
     }
 
     listEl.innerHTML = window.adminFestiveTiers.map((tier, idx) => `
-        <div style="display:grid; grid-template-columns: 70px minmax(110px, 140px) 1fr auto; gap:12px; align-items:center; background:#141720; border:1px solid #2a2e3d; border-radius:12px; padding:10px 12px;">
+        <div class="festive-tier-row" style="display:grid; grid-template-columns: 70px minmax(110px, 140px) 1fr auto; gap:12px; align-items:center; background:#141720; border:1px solid #2a2e3d; border-radius:12px; padding:10px 12px;">
             <div style="position:relative; width:64px; height:64px; border-radius:10px; overflow:hidden; background:#0d0f15; border:1px solid #2e3446; cursor:pointer;" title="Click to upload gift photo" onclick="document.getElementById('festive-tier-file-${idx}').click()">
                 ${tier.image ? `<img src="${tier.image}" alt="" style="width:100%; height:100%; object-fit:cover;">` : `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:22px;">🎁</div>`}
                 <div style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.72); color:#fbbf24; font-size:9px; font-weight:800; text-align:center; padding:2px;">PHOTO</div>
@@ -5093,7 +5090,7 @@ window.renderFestiveTierRows = function() {
                 <label style="display:block; font-size:10.5px; color:#94a3b8; font-weight:700; margin-bottom:4px;">Min Order (₹)</label>
                 <input type="number" min="1" class="form-control" value="${Number(tier.minAmount) || ''}" placeholder="250" onchange="window.adminFestiveTiers[${idx}].minAmount = Number(this.value) || 0" style="font-weight:800; padding:8px 10px;">
             </div>
-            <div>
+            <div class="festive-tier-name">
                 <label style="display:block; font-size:10.5px; color:#94a3b8; font-weight:700; margin-bottom:4px;">Free Gift Name</label>
                 <input type="text" class="form-control" value="${String(tier.giftName || '').replace(/"/g, '&quot;')}" placeholder="e.g. Muffins" oninput="window.adminFestiveTiers[${idx}].giftName = this.value" style="font-weight:700; padding:8px 10px;">
             </div>
@@ -7730,13 +7727,13 @@ window.renderDeliveryBoysList = function() {
                     </div>
                 </div>
 
-                <div style="display:flex; justify-content:space-between; gap:8px; font-size:10.5px; color:#cbd5e1; line-height:1.5;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:10.5px; color:#cbd5e1; line-height:1.5;">
                     <span><i class="fas fa-bolt" style="color:#fbbf24;"></i> Active: <strong>${activeOrders.length}</strong></span>
                     <span><i class="fas fa-chart-line" style="color:#34d399;"></i> This month: <strong>₹${monthEarnings.toLocaleString('en-IN')}</strong></span>
                 </div>
-                <div style="font-size:11px; color:#94a3b8; line-height:1.5; border-top:1px solid rgba(255,255,255,0.07); padding-top:8px;">
-                    ${assignedOrders.length ? `<i class="fas fa-clock" style="color:#38bdf8;"></i> Latest: ${assignedOrders.slice().sort((a, b) => window.getRiderOrderDate(b) - window.getRiderOrderDate(a)).slice(0, 2).map(order => `#${String(order._id || order.orderId || '').slice(-6).toUpperCase()}`).join(', ')}` : '<i class="fas fa-inbox"></i> No assigned orders yet'}
-                    <span style="float:right; color:#38bdf8; font-weight:700;">View details <i class="fas fa-arrow-right"></i></span>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11px; color:#94a3b8; line-height:1.5; border-top:1px solid rgba(255,255,255,0.07); padding-top:8px;">
+                    <span>${assignedOrders.length ? `<i class="fas fa-clock" style="color:#38bdf8;"></i> Latest: ${assignedOrders.slice().sort((a, b) => window.getRiderOrderDate(b) - window.getRiderOrderDate(a)).slice(0, 2).map(order => `#${String(order._id || order.orderId || '').slice(-6).toUpperCase()}`).join(', ')}` : '<i class="fas fa-inbox"></i> No assigned orders yet'}</span>
+                    <span style="color:#38bdf8; font-weight:700;">View details <i class="fas fa-arrow-right"></i></span>
                 </div>
             </div>
         `;

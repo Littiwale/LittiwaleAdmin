@@ -20,7 +20,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
     
     <!-- CSS Stylesheet -->
-    <link rel="stylesheet" href="css/style.css?v=6.7">
+    <link rel="stylesheet" href="css/style.css?v=6.8">
     <link rel="stylesheet" href="css/receipt-printer.css?v=1.1">
 </head>
 <body>
@@ -877,7 +877,7 @@
                             </div>
 
                             <form id="announcement-inline-form">
-                                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px; align-items:start;">
+                                <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:20px; align-items:start;">
                                     <div>
                                         <div class="form-group">
                                             <label class="form-label">Banner Title / Campaign Name</label>
@@ -958,7 +958,7 @@
                                     </div>
                                 </div>
 
-                                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
+                                <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
                                     <div class="form-group">
                                         <label class="form-label">Hero Badge / Pill Text</label>
                                         <input type="text" id="hero-badge" class="form-control" placeholder="e.g. Taste of Desi Swag • Barbil">
@@ -1006,7 +1006,7 @@
                                     </div>
                                 </div>
 
-                                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
+                                <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
                                     <div class="form-group">
                                         <label class="form-label">About Badge</label>
                                         <input type="text" id="about-badge" class="form-control" placeholder="e.g. OUR AUTHENTIC STORY">
@@ -1050,7 +1050,7 @@
                                     </div>
                                 </div>
 
-                                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
+                                <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:20px;">
                                     <div class="form-group">
                                         <label class="form-label">Perk 1 (Title • Desc)</label>
                                         <input type="text" id="perk1-title" class="form-control" placeholder="100% Coal Roasted" style="margin-bottom:6px;">
@@ -1384,7 +1384,7 @@
                                 <p class="card-panel-subtitle">Click any rider to view latest deliveries, active work, today earnings, and monthly earnings.</p>
                             </div>
                         </div>
-                        <div id="delivery-boys-list-container" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; margin-top:12px;">
+                        <div id="delivery-boys-list-container" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap:12px; margin-top:12px;">
                             <!-- Injected by app.js -->
                         </div>
                     </div>
@@ -1426,12 +1426,12 @@
                             </div>
                         </div>
 
-                        <div style="margin-top:16px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08); display:grid; grid-template-columns: 2fr 1fr; gap:16px; align-items:flex-end;">
+                        <div class="admin-responsive-2to1" style="margin-top:16px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08); display:grid; grid-template-columns: 2fr 1fr; gap:16px; align-items:flex-end;">
                             <div>
                                 <label class="form-label" style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:6px;">Custom Maintenance Notice Shown to Customers</label>
                                 <input type="text" id="maintenance-message-input" class="form-control" placeholder="We are upgrading our website to serve you better! In the meantime, our kitchen is open — please order via Call, WhatsApp, or Zomato below." style="font-size:13px; padding:10px 14px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.15); color:#fff; border-radius:8px;">
                             </div>
-                            <div style="display:flex; gap:10px;">
+                            <div style="display:flex; gap:10px; flex-wrap:wrap;">
                                 <a href="https://littiwale.co.in/?admin=1" target="_blank" class="btn btn-secondary" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px; font-size:12px; font-weight:700; text-decoration:none; padding:10px;" title="Test website as Admin with auto-bypass">
                                     <span>👁️ Preview (Admin Bypass)</span>
                                 </a>
@@ -1500,7 +1500,7 @@
 
                             <!-- Timing Pill Box -->
                             <div style="background:rgba(59, 130, 246, 0.08); border:1px solid rgba(59, 130, 246, 0.2); padding:12px 14px; border-radius:10px; margin-bottom:14px;">
-                                <div style="font-size:13.5px; font-weight:700; color:#fff; display:flex; justify-content:space-between;">
+                                <div style="font-size:13.5px; font-weight:700; color:#fff; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
                                     <span>🟢 Mon – Sat: 07:00 AM – 10:00 PM</span>
                                     <span style="color:#ef4444;">🔴 Sun: Closed</span>
                                 </div>
@@ -1554,7 +1554,7 @@
                             </div>
                         </div>
 
-                        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:16px;">
+                        <div class="admin-responsive-3col" style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:16px;">
                             <div class="form-group">
                                 <label class="form-label">Delivery Rate (₹ per KM)</label>
                                 <input type="number" id="setting-delivery-rate-km" class="form-control" value="30" placeholder="30">
@@ -1678,7 +1678,7 @@
                             </div>
                         </div>
 
-                        <div id="featured-override-slots-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:16px;">
+                        <div id="featured-override-slots-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap:10px; margin-bottom:16px;">
                             <!-- 6 ordered dish slots injected by app.js -->
                         </div>
 
@@ -1718,7 +1718,7 @@
 
                     <!-- 24 Media Assets Grid -->
                     <div class="card-panel">
-                        <div class="banners-preview-grid" id="media-library-grid" style="grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:18px;">
+                        <div class="banners-preview-grid" id="media-library-grid" style="grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap:18px;">
                             <!-- Injected / Rendered dynamically by app.js -->
                         </div>
                     </div>
@@ -1806,7 +1806,7 @@
                         </div>
 
                         <!-- Submit Buttons -->
-                        <div style="display:flex; justify-content:flex-end; gap:12px;">
+                        <div style="display:flex; justify-content:flex-end; gap:12px; flex-wrap:wrap;">
                             <button type="button" class="btn btn-secondary" onclick="resetSeoDefaults()">
                                 ↺ Reset to Recommended Defaults
                             </button>
@@ -1857,7 +1857,7 @@
                         </div>
 
                         <!-- Active Summary Subtitle -->
-                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--text-dim); border-top:1px solid rgba(255,255,255,0.05); padding-top:8px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; color:var(--text-dim); border-top:1px solid rgba(255,255,255,0.05); padding-top:8px;">
                             <div>Active Period: <strong style="color:var(--brand-gold);" id="rev-active-period-label">Today</strong></div>
                             <div id="rev-filtered-count-label" style="font-weight:700; color:#38bdf8;">0 Delivered Orders</div>
                         </div>
@@ -2081,10 +2081,10 @@
             </div>
 
             <!-- Body: 2-Columns (Form Left + Live Preview Right) -->
-            <div style="display:grid; grid-template-columns: 1fr 1fr; overflow-y:auto; max-height:calc(90vh - 80px);">
+            <div class="menu-modal-split-grid" style="display:grid; grid-template-columns: 1fr 1fr; overflow-y:auto; max-height:calc(90vh - 80px);">
                 
                 <!-- Left: Edit Form -->
-                <div style="padding:24px; border-right:1px solid var(--border-card); background:var(--bg-surface);">
+                <div class="menu-modal-form-pane" style="padding:24px; border-right:1px solid var(--border-card); background:var(--bg-surface);">
                     <form id="menu-form">
                         <input type="hidden" id="menu-id">
 
@@ -2109,7 +2109,7 @@
                         </div>
 
                         <!-- Category & Price Row -->
-                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                        <div class="admin-responsive-2col" style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
                             <div class="form-group">
                                 <label class="form-label">Category *</label>
                                 <select id="menu-category" class="form-control" required onchange="updateLivePreview()">
@@ -2154,7 +2154,7 @@
                         </div>
 
                         <!-- Dietary & Location Availability -->
-                        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
+                        <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
                             <div class="form-group">
                                 <label class="form-label">Dietary Type</label>
                                 <div style="display:flex; gap:10px; margin-top:4px;">
@@ -2189,7 +2189,7 @@
                         </div>
 
                         <!-- In-Stock Status & Spicy Check -->
-                        <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border-subtle);">
                             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:12.5px;">
                                 <input type="checkbox" id="menu-spicy" onchange="updateLivePreview()">
                                 <span>🌶️ Spicy Dish</span>
@@ -2222,7 +2222,7 @@
                     </div>
 
                     <!-- Customer Website Food Card Mockup -->
-                    <div style="width:280px; background:var(--bg-surface); border:1px solid var(--border-card); border-radius:var(--radius-lg); overflow:hidden; box-shadow:var(--shadow-md);">
+                    <div style="width:100%; max-width:280px; background:var(--bg-surface); border:1px solid var(--border-card); border-radius:var(--radius-lg); overflow:hidden; box-shadow:var(--shadow-md);">
                         <div style="height:170px; background:#12141c; position:relative; overflow:hidden;">
                             <img id="lw-preview-img" src="" style="width:100%; height:100%; object-fit:cover; display:none;">
                             <div id="lw-preview-placeholder" style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-dim);">
@@ -2269,7 +2269,7 @@
             <!-- Add Category Form -->
             <form id="category-form" style="margin-bottom:20px; padding:14px; background:var(--bg-card-inner); border-radius:var(--radius-md);">
                 <input type="hidden" id="category-id">
-                <div style="display:grid; grid-template-columns: 1fr 100px 140px; gap:10px;">
+                <div class="category-form-grid" style="display:grid; grid-template-columns: 1fr 100px 140px; gap:10px;">
                     <input type="text" id="category-name" class="form-control" placeholder="Category Name" required>
                     <input type="number" id="category-order" class="form-control" placeholder="Order (1)" value="1" required>
                     <select id="category-location" class="form-control">
@@ -2426,7 +2426,7 @@
                     <input type="text" id="deal-name" class="form-control" placeholder="e.g. Bhook Lagi Hai Boss 🔥" required>
                 </div>
                 
-                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+                <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
                     <div class="form-group">
                         <label class="form-label">Primary Dish *</label>
                         <select id="deal-item-1" class="form-control" required onchange="recalculateDealPrices(true)">
@@ -2457,7 +2457,7 @@
                     </div>
 
                     <!-- Tier 2 & Tier 3: Strikethrough MRP and Deal Selling Price -->
-                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:10px;">
+                    <div class="admin-responsive-2col" style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:10px;">
                         <div class="form-group" style="margin-bottom:0;">
                             <label class="form-label" style="display:flex; justify-content:space-between;">
                                 <span>Strikethrough MRP (₹)</span>
@@ -2476,7 +2476,7 @@
                     <div id="deal-calc-breakdown" style="font-size:11px; color:#94a3b8; margin-bottom:8px;"></div>
                     
                     <!-- Live Customer & Profit Preview Pill -->
-                    <div id="deal-price-preview-badge" style="padding:10px 12px; background:rgba(249,115,22,0.08); border:1px dashed rgba(249,115,22,0.3); border-radius:8px; display:flex; justify-content:space-between; align-items:center; font-size:12.5px;">
+                    <div id="deal-price-preview-badge" style="padding:10px 12px; background:rgba(249,115,22,0.08); border:1px dashed rgba(249,115,22,0.3); border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:12.5px;">
                         <div>
                             <span style="color:#cbd5e1; font-weight:600; display:block; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">Customer Display:</span>
                             <div style="margin-top:2px;">
@@ -2800,7 +2800,7 @@
                             </a>
                         </div>
                     </div>
-                    <div style="font-size:12.5px; color:#cbd5e1; line-height:1.4; border-top:1px dashed rgba(255,255,255,0.08); padding-top:8px; display:flex; justify-content:space-between; align-items:center; gap:8px; word-break:break-word;">
+                    <div style="font-size:12.5px; color:#cbd5e1; line-height:1.4; border-top:1px dashed rgba(255,255,255,0.08); padding-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; word-break:break-word;">
                         <div>
                             📍 <strong style="color:#94a3b8;">Address:</strong> <span id="quick-cust-address">-</span>
                         </div>
@@ -3519,7 +3519,7 @@
                             <!-- Injected by app.js -->
                         </div>
 
-                        <div style="display:grid; grid-template-columns:minmax(0,1fr) 100px auto; gap:8px; align-items:end; padding:10px; background:rgba(234,88,12,0.06); border:1px dashed rgba(234,88,12,0.35); border-radius:10px;">
+                        <div class="admin-custom-dish-row" style="display:grid; grid-template-columns:minmax(0,1fr) 100px auto; gap:8px; align-items:end; padding:10px; background:rgba(234,88,12,0.06); border:1px dashed rgba(234,88,12,0.35); border-radius:10px;">
                             <div class="form-group" style="margin:0; min-width:0;">
                                 <label class="form-label" for="admin-order-custom-name" style="font-size:11px;">Custom Dish Name</label>
                                 <input type="text" id="admin-order-custom-name" class="form-control" maxlength="100" placeholder="Enter dish name" style="width:100%; box-sizing:border-box;">
@@ -3708,6 +3708,6 @@
 
     <!-- Application Controller JS -->
     <script src="js/receipt-printer.js?v=1.2"></script>
-    <script src="js/app.js?v=6.21"></script>
+    <script src="js/app.js?v=6.22"></script>
 </body>
 </html>

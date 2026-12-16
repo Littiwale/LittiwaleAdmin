@@ -2482,13 +2482,13 @@ td strong {
 
 .deals-grid-container {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 20px;
 }
 
 .reels-grid-container {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 20px;
 }
 
@@ -2795,9 +2795,9 @@ td strong {
     font-size: 10px;
   }
   #global-search-input {
-    width: 105px !important;
-    font-size: 10.5px !important;
-    padding: 4px 8px 4px 24px !important;
+    width: 100% !important;
+    font-size: 12px !important;
+    padding: 7px 10px 7px 32px !important;
   }
   .welcome-banner {
     padding: 14px;
@@ -3674,5 +3674,244 @@ td strong {
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
 }
+
+/* ==========================================================================
+   COMPREHENSIVE ADMIN MOBILE RESPONSIVE FIXES (ALL TABS, CARDS & MODALS)
+   ========================================================================== */
+.announcement-row-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  background: #1a1c23;
+  border-radius: 12px;
+  border: 1px solid #2e3140;
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ann-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ann-drag-handle {
+  width: 24px;
+  text-align: center;
+  font-weight: 900;
+  font-size: 16px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.ann-thumb-box {
+  width: 120px;
+  height: 68px;
+  background: #12141b;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #252830;
+  flex-shrink: 0;
+}
+
+.ann-meta-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.ann-meta-title {
+  margin: 0 0 6px 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: #fff;
+  word-break: break-word;
+}
+
+.ann-row-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .tab-section {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .card-panel,
+  .kpi-card,
+  .content-module-card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .admin-responsive-2col,
+  .admin-responsive-3col,
+  .admin-responsive-2to1 {
+    grid-template-columns: 1fr !important;
+    gap: 14px !important;
+  }
+
+  .admin-responsive-2col > *,
+  .admin-responsive-3col > *,
+  .admin-responsive-2to1 > * {
+    min-width: 0;
+  }
+
+  .menu-modal-split-grid {
+    grid-template-columns: 1fr !important;
+    max-height: calc(92dvh - 70px) !important;
+  }
+
+  .menu-modal-form-pane {
+    padding: 16px !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--border-card) !important;
+    min-width: 0;
+  }
+
+  .menu-filter-bar {
+    gap: 10px !important;
+  }
+
+  .menu-filter-bar select.form-control {
+    width: 100% !important;
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .card-panel-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .card-panel {
+    padding: 14px !important;
+  }
+
+  .cms-sub-nav {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+    border-radius: 14px !important;
+    padding: 6px !important;
+    gap: 6px !important;
+    box-sizing: border-box;
+  }
+
+  .cms-sub-tab-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+    border-radius: 10px !important;
+  }
+
+  /* Announcements row mobile stack: zero right-edge clipping */
+  .announcement-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .ann-thumb-box {
+    width: 96px;
+    height: 54px;
+  }
+
+  .ann-meta-title {
+    font-size: 14px;
+  }
+
+  .ann-row-actions {
+    width: 100%;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .ann-row-actions button {
+    flex: 1 1 auto;
+    min-width: 40px;
+    text-align: center;
+    padding: 8px 10px !important;
+  }
+
+  /* Festive Free-Gift Slabs mobile grid */
+  .festive-tier-row {
+    grid-template-columns: 64px minmax(0, 1fr) auto !important;
+    gap: 10px !important;
+  }
+
+  .festive-tier-name {
+    grid-column: 1 / -1;
+  }
+
+  /* Category modal & Menu option/variant rows */
+  .category-form-grid {
+    grid-template-columns: 1fr 1fr !important;
+  }
+
+  .category-form-grid > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .admin-custom-dish-row {
+    grid-template-columns: 1fr auto !important;
+  }
+
+  .admin-custom-dish-row > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .menu-option-row {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+  }
+
+  .menu-option-row .menu-option-description {
+    grid-column: 1 / -1;
+  }
+
+  .menu-variant-row {
+    grid-template-columns: minmax(0, 1fr) 92px !important;
+  }
+
+  .deals-grid-container,
+  .reels-grid-container {
+    grid-template-columns: 1fr !important;
+  }
+
+  .pending-orders-alarm-bar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  #admin-toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+  }
+
+  .admin-toast {
+    min-width: 0 !important;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
+
 
 
