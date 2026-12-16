@@ -1165,6 +1165,9 @@
                      ========================================================================== -->
                 <section id="menu-section" class="tab-section">
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary" onclick="window.refreshHomepagePopularDishes(this)">
+                            🔄 Refresh Popular Dishes
+                        </button>
                         <button class="btn btn-secondary" onclick="openModal('category-modal')">
                             📁 Manage Categories
                         </button>
@@ -1645,6 +1648,50 @@
                             </button>
                             <button type="button" id="festive-offer-save-btn" class="btn btn-primary" onclick="window.saveFestiveOfferSettings(this)" style="font-weight:800;">
                                 💾 Save Free-Gift Offer
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Temporary Featured Priority Override (New Arrivals & Popular Pool) -->
+                    <div class="card-panel" id="featured-override-admin-card" style="border:1.5px solid rgba(56, 189, 248, 0.35); margin-top:18px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                            <div>
+                                <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:#fff;">✨ Temporary New Arrivals &amp; Popular Spotlight Override</h3>
+                                <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Temporarily pin up to 6 dishes in exact order for New Arrivals &amp; include them in Popular Dishes' 2-slot spotlight pool. Automatically reverts to createdAt DESC after expiry.</div>
+                            </div>
+                            <label style="display:inline-flex; align-items:center; gap:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); padding:8px 14px; border-radius:999px; cursor:pointer;">
+                                <input type="checkbox" id="featured-override-active" style="width:18px; height:18px; accent-color:#38bdf8; cursor:pointer;" onchange="window.updateFeaturedOverrideBadge()">
+                                <span id="featured-override-status-badge" style="font-size:12.5px; font-weight:800; color:#94a3b8;">⏸️ OFF</span>
+                            </label>
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px; margin-bottom:16px;">
+                            <div class="form-group" style="margin-bottom:0;">
+                                <label class="form-label" style="font-size:12px; font-weight:700; color:#fff;">Auto-Expiry Date &amp; Time (IST)</label>
+                                <input type="datetime-local" id="featured-override-expires-at" class="form-control" onchange="window.updateFeaturedOverrideBadge()">
+                            </div>
+                            <div class="form-group" style="margin-bottom:0; display:flex; align-items:flex-end;">
+                                <label style="display:flex; align-items:center; gap:9px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); padding:10px 12px; border-radius:10px; cursor:pointer; width:100%;">
+                                    <input type="checkbox" id="featured-override-popular-pool" checked style="width:16px; height:16px; accent-color:#f59e0b;">
+                                    <span style="font-size:12.5px; font-weight:700; color:#e2e8f0;">Include these 6 dishes in Popular Dishes spotlight pool</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div id="featured-override-slots-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:16px;">
+                            <!-- 6 ordered dish slots injected by app.js -->
+                        </div>
+
+                        <div id="featured-override-popular-preview" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px; margin-bottom:14px; font-size:12px; color:#cbd5e1;">
+                            ⏳ Loading active Homepage Popular Dishes...
+                        </div>
+
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                            <button type="button" class="btn btn-secondary" onclick="window.refreshHomepagePopularDishes(this)" style="font-weight:700;">
+                                🔄 Manual Refresh Popular Dishes (Now)
+                            </button>
+                            <button type="button" id="featured-override-save-btn" class="btn btn-primary" onclick="window.saveFeaturedOverrideSettings(this)" style="font-weight:800;">
+                                💾 Save Featured Priority
                             </button>
                         </div>
                     </div>
@@ -3661,6 +3708,6 @@
 
     <!-- Application Controller JS -->
     <script src="js/receipt-printer.js?v=1.2"></script>
-    <script src="js/app.js?v=6.19"></script>
+    <script src="js/app.js?v=6.20"></script>
 </body>
 </html>

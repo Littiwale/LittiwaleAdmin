@@ -3772,6 +3772,10 @@ async function fetchAndRenderMenu() {
         
         const sideCountEl = document.getElementById('sidebar-menu-count');
         if (sideCountEl) sideCountEl.textContent = totalCount;
+
+        if (typeof window.renderFeaturedOverrideSlotRows === 'function') {
+            window.renderFeaturedOverrideSlotRows();
+        }
         
         const kpiMenuEl = document.getElementById('kpi-menu-count');
         if (kpiMenuEl) kpiMenuEl.textContent = liveCount || totalCount;
@@ -5093,6 +5097,199 @@ window.saveFestiveOfferSettings = async function(btnEl) {
 };
 
 // =======================
+// TEMPORARY FEATURED OVERRIDE & POPULAR RANDOMIZER ADMIN CONTROLS
+// =======================
+window.adminFeaturedOverrideState = {
+    isActive: false,
+    expiresAt: '',
+    priorityProductIds: [],
+    includeInPopularPool: true
+};
+
+function formatIsoToIstDatetimeLocal(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    const istMs = d.getTime() + (5.5 * 60 * 60 * 1000);
+    return new Date(istMs).toISOString().slice(0, 16);
+}
+
+function formatIstDatetimeLocalToIso(localVal) {
+    if (!localVal || typeof localVal !== 'string') return '';
+    const trimmed = localVal.trim();
+    if (!trimmed) return '';
+    return trimmed.length === 16 ? `${trimmed}:00+05:30` : `${trimmed}+05:30`;
+}
+
+window.updateFeaturedOverrideBadge = function() {
+    const chk = document.getElementById('featured-override-active');
+    const expEl = document.getElementById('featured-override-expires-at');
+    const badge = document.getElementById('featured-override-status-badge');
+    if (!badge) return;
+    const isChecked = Boolean(chk && chk.checked);
+    const expIso = formatIstDatetimeLocalToIso(expEl ? expEl.value : '');
+    const expMs = expIso ? Date.parse(expIso) : NaN;
+    const isExpired = Boolean(expIso && Number.isFinite(expMs) && Date.now() >= expMs);
+    if (!isChecked) {
+        badge.textContent = '⏸️ PAUSED';
+        badge.style.color = '#94a3b8';
+    } else if (isExpired) {
+        badge.textContent = '⌛ EXPIRED';
+        badge.style.color = '#f87171';
+    } else {
+        badge.textContent = '🟢 ACTIVE';
+        badge.style.color = '#4ade80';
+    }
+};
+
+window.renderFeaturedOverrideSlotRows = function() {
+    const listEl = document.getElementById('featured-override-slots-list');
+    if (!listEl) return;
+    const menus = (Array.isArray(window.cachedMenuItems) ? window.cachedMenuItems : [])
+        .filter(m => m && m._id)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const currentIds = Array.isArray(window.adminFeaturedOverrideState?.priorityProductIds)
+        ? window.adminFeaturedOverrideState.priorityProductIds
+        : [];
+
+    let html = '';
+    for (let i = 0; i < 6; i++) {
+        const selectedId = String(currentIds[i] || '');
+        const optionsHtml = [`<option value="">-- Select Dish #${i + 1} --</option>`]
+            .concat(menus.map(m => {
+                const idStr = String(m._id || m.id || '');
+                const oosTag = m.isAvailable === false ? ' [OOS]' : '';
+                const sel = idStr === selectedId ? 'selected' : '';
+                return `<option value="${window.escapeAdminOrderHtml(idStr)}" ${sel}>${window.escapeAdminOrderHtml(m.name || '')} (₹${Number(m.price) || 0})${oosTag}</option>`;
+            }))
+            .join('');
+        html += `
+            <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:10px; padding:10px 12px;">
+                <label class="form-label" style="font-size:11.5px; font-weight:800; color:#38bdf8; margin-bottom:5px; display:block;">New Arrivals Slot #${i + 1}</label>
+                <select class="form-control featured-override-slot-select" data-slot-index="${i}" onchange="window.syncFeaturedOverrideSlotState()">${optionsHtml}</select>
+            </div>
+        `;
+    }
+    listEl.innerHTML = html;
+};
+
+window.syncFeaturedOverrideSlotState = function() {
+    const selects = document.querySelectorAll('.featured-override-slot-select');
+    const ids = [];
+    selects.forEach(sel => {
+        if (sel && sel.value) ids.push(String(sel.value).trim());
+    });
+    window.adminFeaturedOverrideState.priorityProductIds = ids;
+};
+
+window.loadFeaturedOverrideEditor = function(cloudDoc) {
+    const cfg = (cloudDoc && cloudDoc.featuredOverride) || {
+        isActive: false,
+        expiresAt: '',
+        priorityProductIds: [],
+        includeInPopularPool: true
+    };
+    window.adminFeaturedOverrideState = {
+        isActive: cfg.isActive === true,
+        expiresAt: cfg.expiresAt || '',
+        priorityProductIds: Array.isArray(cfg.priorityProductIds) ? [...cfg.priorityProductIds] : [],
+        includeInPopularPool: cfg.includeInPopularPool !== false
+    };
+
+    const chk = document.getElementById('featured-override-active');
+    const expEl = document.getElementById('featured-override-expires-at');
+    const popPoolChk = document.getElementById('featured-override-popular-pool');
+    if (chk) chk.checked = window.adminFeaturedOverrideState.isActive;
+    if (expEl) expEl.value = formatIsoToIstDatetimeLocal(window.adminFeaturedOverrideState.expiresAt);
+    if (popPoolChk) popPoolChk.checked = window.adminFeaturedOverrideState.includeInPopularPool;
+
+    window.updateFeaturedOverrideBadge();
+    window.renderFeaturedOverrideSlotRows();
+    window.loadAdminPopularPreview();
+};
+
+window.loadAdminPopularPreview = async function() {
+    const box = document.getElementById('featured-override-popular-preview');
+    if (!box) return;
+    try {
+        const res = await apiCall('/menu/popular');
+        const items = Array.isArray(res?.items) ? res.items : [];
+        const nextStr = res?.nextRefreshAt ? new Date(res.nextRefreshAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '';
+        if (items.length === 0) {
+            box.innerHTML = 'No eligible Popular Dishes found.';
+            return;
+        }
+        const badges = items.map(it => {
+            const tag = it.pool === 'spotlight' ? '✨' : '🍽️';
+            return `<span style="display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:999px; padding:3px 9px; font-size:11.5px;">${tag} ${window.escapeAdminOrderHtml(it.name || '')}</span>`;
+        }).join(' ');
+        box.innerHTML = `
+            <div style="font-weight:800; color:#fbbf24; margin-bottom:6px;">🎲 Current Live Homepage Popular Dishes (${items.length})${nextStr ? ` • Next Auto-Refresh ~${nextStr} IST` : ''}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">${badges}</div>
+        `;
+    } catch (e) {
+        box.textContent = 'Could not load Popular Dishes preview.';
+    }
+};
+
+window.saveFeaturedOverrideSettings = async function(btnEl) {
+    window.syncFeaturedOverrideSlotState();
+    const isActive = Boolean(document.getElementById('featured-override-active')?.checked);
+    const expLocal = document.getElementById('featured-override-expires-at')?.value || '';
+    const includeInPopularPool = Boolean(document.getElementById('featured-override-popular-pool')?.checked);
+    const seen = new Set();
+    const priorityProductIds = [];
+    for (const id of (window.adminFeaturedOverrideState.priorityProductIds || [])) {
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        priorityProductIds.push(id);
+    }
+
+    const payload = {
+        featuredOverride: {
+            isActive,
+            expiresAt: formatIstDatetimeLocalToIso(expLocal),
+            priorityProductIds: priorityProductIds.slice(0, 6),
+            includeInPopularPool
+        }
+    };
+
+    try {
+        await apiCallWithProgress('/settings/cloud', 'PUT', payload, {
+            label: 'Saving Temporary Featured Priority...',
+            buttonEl: btnEl || document.getElementById('featured-override-save-btn')
+        });
+        window.showAdminToast('✨ Featured Priority Override saved & Popular Dishes refreshed!', 'success');
+        loadStoreSettings();
+    } catch (err) {
+        window.showAdminToast(err.message || 'Failed to save featured priority', 'error');
+    }
+};
+
+window.refreshHomepagePopularDishes = async function(btnEl) {
+    const origText = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '⏳ Refreshing...';
+    }
+    try {
+        const res = await apiCall('/menu/popular/refresh', 'POST', {});
+        if (!res || res.success === false) {
+            throw new Error((res && res.error) || 'Failed to refresh Popular Dishes');
+        }
+        window.showAdminToast(`🎲 Popular Dishes refreshed (${(res.items || []).length} live dishes)!`, 'success');
+        window.loadAdminPopularPreview();
+    } catch (err) {
+        window.showAdminToast(err.message || 'Refresh failed', 'error');
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = origText;
+        }
+    }
+};
+
+// =======================
 // COUPONS LOGIC (Percentage & Flat Multi-type System)
 // =======================
 window.switchCouponType = function(type) {
@@ -5454,6 +5651,9 @@ async function loadStoreSettings() {
             anyOnline = cloudDoc.isOnline !== false;
             if (typeof window.loadFestiveOfferEditor === 'function') {
                 window.loadFestiveOfferEditor(cloudDoc);
+            }
+            if (typeof window.loadFeaturedOverrideEditor === 'function') {
+                window.loadFeaturedOverrideEditor(cloudDoc);
             }
         } else {
             // Fallback: any store online
@@ -6834,11 +7034,11 @@ window.allMediaAssets = [
 
     // Star Specials & Dishes
     { name: "Authentic Bihari Litti Chokha", path: "/api/assets/menu/star-special/authentic-bihari-litti-chokha.webp", category: "menu", desc: "Signature wood-fired litti plate" },
-    { name: "A1 Swag Combo Veg", path: "/api/assets/menu/star-special/a1-swag-combo-veg.webp", category: "menu", desc: "Special veg combo plate" },
-    { name: "A1 Swag Combo Non-Veg", path: "/api/assets/menu/star-special/a1-swag-combo-non-veg.webp", category: "menu", desc: "Special non-veg combo plate" },
-    { name: "Desi Delight Chick-a-Litti", path: "/api/assets/menu/star-special/desi-delight-chick-a-litti.webp", category: "menu", desc: "Chicken curry with wood-fired litti" },
-    { name: "Thecha Chowmein", path: "/api/assets/menu/star-special/masterchef-special-thecha-chowmein-full.webp", category: "menu", desc: "Spicy thecha tossed chowmein" },
-    { name: "Mumbai Street Vada Pav", path: "/api/assets/menu/star-special/mumbai-street-vada-pav.webp", category: "menu", desc: "Authentic Mumbai style vada pav" },
+    { name: "Desi Veg Swag Meal", path: "/api/assets/menu/star-special/a1-swag-combo-veg.webp", category: "menu", desc: "Special veg combo plate" },
+    { name: "Videshi Non-Veg Swag Meal", path: "/api/assets/menu/star-special/a1-swag-combo-non-veg.webp", category: "menu", desc: "Special non-veg combo plate" },
+    { name: "Patna Style Chick-A-Litti Delight", path: "/api/assets/menu/star-special/desi-delight-chick-a-litti.webp", category: "menu", desc: "Chicken curry with wood-fired litti" },
+    { name: "Masterchef Ka Thecha Tadka Chowmein", path: "/api/assets/menu/star-special/masterchef-special-thecha-chowmein-full.webp", category: "menu", desc: "Spicy thecha tossed chowmein" },
+    { name: "Mumbai Street Style Vada Pav", path: "/api/assets/menu/star-special/mumbai-street-vada-pav.webp", category: "menu", desc: "Authentic Mumbai style vada pav" },
 
     // Dining Gallery
     { name: "Dining Gallery 1", path: "/api/assets/general/gallery-1.jpg", category: "gallery", desc: "Fresh hot served dishes" },

@@ -48,7 +48,9 @@ function ensureOrderPaymentColumns() {
              ADD COLUMN IF NOT EXISTS "gpsLink" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "deliveryLocation" TEXT NOT NULL DEFAULT 'cloud'`
         ).then(() => supabaseDb.query(
-            `ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS "festiveOffer" JSONB`
+            `ALTER TABLE store_settings
+             ADD COLUMN IF NOT EXISTS "festiveOffer" JSONB,
+             ADD COLUMN IF NOT EXISTS "featuredOverride" JSONB`
         )).then(() => supabaseDb.query(
             `UPDATE orders
              SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
@@ -113,6 +115,35 @@ function getUnlockedFestiveGift(netFoodSubtotal, festiveOffer) {
         .filter(t => Number(t.minAmount) > 0 && netFoodSubtotal >= Number(t.minAmount) && String(t.giftName || '').trim())
         .sort((a, b) => Number(b.minAmount) - Number(a.minAmount));
     return matching[0] || null;
+}
+
+function normalizeFeaturedOverride(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const rawIds = Array.isArray(raw.priorityProductIds) ? raw.priorityProductIds : [];
+    const seen = new Set();
+    const priorityProductIds = [];
+    for (const id of rawIds) {
+        const clean = String(id || '').trim();
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        priorityProductIds.push(clean);
+    }
+    return {
+        isActive: raw.isActive === true,
+        expiresAt: String(raw.expiresAt || '').trim(),
+        priorityProductIds: priorityProductIds.slice(0, 6),
+        includeInPopularPool: raw.includeInPopularPool !== false
+    };
+}
+
+function isFeaturedOverrideActive(override, nowMs = Date.now()) {
+    if (!override || override.isActive !== true) return false;
+    if (!Array.isArray(override.priorityProductIds) || override.priorityProductIds.length === 0) return false;
+    if (override.expiresAt) {
+        const expMs = Date.parse(override.expiresAt);
+        if (Number.isFinite(expMs) && nowMs >= expMs) return false;
+    }
+    return true;
 }
 
 function toSlug(str) {
@@ -300,6 +331,9 @@ function normalizeMenuVariants(variants) {
 function invalidateMenuCache() {
     memoryMenuCache = null;
     memoryMenuCacheTime = 0;
+    popularCache = null;
+    popularCacheTime = 0;
+    popularCacheOverrideActive = null;
 }
 
 // ==========================================
@@ -685,58 +719,218 @@ router.delete('/categories/:id', checkPin, async (req, res) => {
 // ==========================================
 // MENU ROUTES (Supabase PostgreSQL + Storage)
 // ==========================================
-let bestsellersCache = null;
-let bestsellersCacheTime = 0;
+const POPULAR_REFRESH_TTL_MS = 60 * 60 * 1000; // 1 hour automatic refresh
+let popularCache = null;
+let popularCacheTime = 0;
+let popularCacheOverrideActive = null;
 
-async function computeBestsellersList() {
-    const sbRes = await supabaseDb.query(
-        `SELECT items, status FROM orders WHERE LOWER(COALESCE(status, '')) != 'cancelled' ORDER BY id DESC`
-    );
-    const countsMap = {};
-    (sbRes.rows || []).forEach(row => {
-        const items = Array.isArray(row.items) ? row.items : (() => {
-            try { return JSON.parse(row.items || '[]'); } catch (e) { return []; }
-        })();
-        (items || []).forEach(it => {
-            const rawName = String(it?.name || '').trim();
-            if (!rawName) return;
-            let cleanedName = rawName;
-            while (/\([^()]*\)/.test(cleanedName)) {
-                cleanedName = cleanedName.replace(/\([^()]*\)/g, '');
-            }
-            cleanedName = cleanedName.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
-            const norm = cleanedName.toLowerCase();
-            if (!norm) return;
-            const qty = Math.max(1, Number(it.quantity) || 1);
-            if (!countsMap[norm]) {
-                countsMap[norm] = { name: cleanedName, norm, qtySold: 0 };
-            }
-            countsMap[norm].qtySold += qty;
-        });
-    });
+const EXCLUDED_POPULAR_CATEGORIES = new Set([
+    'roti shoti',
+    'breads',
+    'bread',
+    'extras',
+    'add-ons',
+    'addons'
+]);
 
-    const sorted = Object.values(countsMap)
-        .sort((a, b) => b.qtySold - a.qtySold)
-        .slice(0, 30);
-    bestsellersCache = sorted;
-    bestsellersCacheTime = Date.now();
-    return sorted;
+const EXCLUDED_POPULAR_DISH_NAMES = new Set([
+    'tawa roti',
+    'laccha paratha',
+    'lacha paratha',
+    '1 makki di roti',
+    'makke di roti',
+    'makki di roti',
+    'butter naan',
+    'aloo paratha',
+    'gobi paratha',
+    'paneer paratha',
+    'garam gobi gully paratha',
+    'punjabi patiala aloo paratha',
+    'dil se paneer paratha',
+    'cheesy corn chulbuli paratha',
+    'littiwale loaded paratha',
+    'dahi',
+    'rice',
+    'plain rice',
+    'sabzi',
+    'buttermilk',
+    'raita',
+    'papad',
+    'chutney',
+    'green chutney',
+    'chakuli pitha'
+]);
+
+function normalizeDishNameForPopular(rawName) {
+    let cleaned = String(rawName || '').trim();
+    while (/\([^()]*\)/.test(cleaned)) {
+        cleaned = cleaned.replace(/\([^()]*\)/g, '');
+    }
+    return cleaned.replace(/[()]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-// Pre-warm bestsellers cache right after server boot
-setTimeout(() => { computeBestsellersList().catch(() => {}); }, 1500);
+function isMenuRowEligibleForPopular(item) {
+    if (!item || item.isAvailable === false) return false;
+    const avail = String(item.locationAvailability || 'both').toLowerCase();
+    const isCloud = avail === 'both' || avail.includes('cloud');
+    if (!isCloud) return false;
 
+    const catLower = String(item.category || '').trim().toLowerCase();
+    if (item.isCraziestDeal === true || catLower.includes('craziest deal') || catLower.includes('deal')) {
+        return false;
+    }
+    if (EXCLUDED_POPULAR_CATEGORIES.has(catLower)) return false;
+
+    const normName = normalizeDishNameForPopular(item.name);
+    if (!normName || EXCLUDED_POPULAR_DISH_NAMES.has(normName)) return false;
+
+    if (Array.isArray(item.variants) && item.variants.length > 0) {
+        const anyVariantAvailable = item.variants.some(v => v && v.isAvailable !== false);
+        if (!anyVariantAvailable) return false;
+    }
+    return true;
+}
+
+function fisherYatesShuffle(arr) {
+    const copy = Array.isArray(arr) ? [...arr] : [];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
+async function computePopularRandomSelection(forceRefresh = false) {
+    const nowMs = Date.now();
+    const [menuRes, settingsRes] = await Promise.all([
+        supabaseDb.query(`SELECT _id, id, name, category, image, "isAvailable", "locationAvailability", "isCraziestDeal", variants, "createdAt" FROM menus ORDER BY id ASC`),
+        supabaseDb.query(`SELECT "featuredOverride" FROM store_settings WHERE "storeId" = 'cloud' LIMIT 1`).catch(() => ({ rows: [] }))
+    ]);
+
+    const override = normalizeFeaturedOverride(settingsRes.rows?.[0]?.featuredOverride || null);
+    const overrideActive = isFeaturedOverrideActive(override, nowMs);
+
+    if (
+        !forceRefresh &&
+        popularCache &&
+        (nowMs - popularCacheTime < POPULAR_REFRESH_TTL_MS) &&
+        popularCacheOverrideActive === overrideActive
+    ) {
+        return popularCache;
+    }
+
+    // Group eligible Cloud Kitchen rows by category + normalized dish name (so Half/Full variants count as 1 dish)
+    const groupedMap = new Map();
+    for (const row of (menuRes.rows || [])) {
+        if (!isMenuRowEligibleForPopular(row)) continue;
+        const normName = normalizeDishNameForPopular(row.name);
+        const catLower = String(row.category || 'other').trim().toLowerCase();
+        const groupKey = `${catLower}__${normName}`;
+        const rowCreatedMs = row.createdAt ? Date.parse(row.createdAt) : 0;
+        const rowNumId = Number(row.id) || 0;
+        const cleanDisplayName = String(row.name || '').replace(/\((Half|Full|half|full)\)/g, '').trim();
+
+        const existing = groupedMap.get(groupKey);
+        if (!existing) {
+            groupedMap.set(groupKey, {
+                _id: String(row._id || row.id || ''),
+                id: rowNumId,
+                allIds: [String(row._id || ''), String(row.id || '')].filter(Boolean),
+                name: cleanDisplayName,
+                norm: normName,
+                category: row.category || '',
+                image: maskSupabaseUrl(row.image || ''),
+                createdMs: Number.isFinite(rowCreatedMs) ? rowCreatedMs : 0,
+                groupKey
+            });
+        } else {
+            if (row._id) existing.allIds.push(String(row._id));
+            if (row.id) existing.allIds.push(String(row.id));
+            if (Number.isFinite(rowCreatedMs) && rowCreatedMs > existing.createdMs) {
+                existing.createdMs = rowCreatedMs;
+            }
+            if (rowNumId > existing.id) existing.id = rowNumId;
+        }
+    }
+
+    const allEligible = Array.from(groupedMap.values());
+    let spotlightPool = [];
+    if (overrideActive && override.includeInPopularPool) {
+        const priorityIdSet = new Set(override.priorityProductIds.map(String));
+        spotlightPool = allEligible.filter(g => g.allIds.some(idStr => priorityIdSet.has(idStr)));
+    } else {
+        spotlightPool = [...allEligible]
+            .sort((a, b) => (b.createdMs !== a.createdMs ? b.createdMs - a.createdMs : b.id - a.id))
+            .slice(0, 6);
+    }
+
+    const spotlightKeys = new Set(spotlightPool.map(g => g.groupKey));
+    const oldPool = allEligible.filter(g => !spotlightKeys.has(g.groupKey));
+
+    const pickedSpotlight = fisherYatesShuffle(spotlightPool).slice(0, 2).map(g => ({
+        _id: g._id,
+        id: g.id,
+        name: g.name,
+        norm: g.norm,
+        category: g.category,
+        pool: 'spotlight'
+    }));
+    const pickedOld = fisherYatesShuffle(oldPool).slice(0, 4).map(g => ({
+        _id: g._id,
+        id: g.id,
+        name: g.name,
+        norm: g.norm,
+        category: g.category,
+        pool: 'old'
+    }));
+
+    const combined = [...pickedSpotlight, ...pickedOld];
+    const generatedAt = nowMs;
+    const nextRefreshAt = generatedAt + POPULAR_REFRESH_TTL_MS;
+    const result = {
+        items: combined,
+        generatedAt,
+        nextRefreshAt,
+        ttlMs: POPULAR_REFRESH_TTL_MS,
+        overrideActive
+    };
+
+    popularCache = result;
+    popularCacheTime = generatedAt;
+    popularCacheOverrideActive = overrideActive;
+    return result;
+}
+
+// Pre-warm popular randomizer right after server boot
+setTimeout(() => { computePopularRandomSelection(false).catch(() => {}); }, 1500);
+
+router.get('/menu/popular', async (req, res) => {
+    try {
+        res.setHeader('Cache-Control', 'no-store');
+        const selection = await computePopularRandomSelection(false);
+        res.json(selection);
+    } catch (err) {
+        res.json(popularCache || { items: [], generatedAt: Date.now(), nextRefreshAt: Date.now() + POPULAR_REFRESH_TTL_MS, ttlMs: POPULAR_REFRESH_TTL_MS, overrideActive: false });
+    }
+});
+
+router.post('/menu/popular/refresh', checkPin, async (req, res) => {
+    try {
+        const selection = await computePopularRandomSelection(true);
+        res.json({ success: true, ...selection });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Backwards-compatible alias serving the new randomizer items array (no sales/order ranking)
 router.get('/menu/bestsellers', async (req, res) => {
     try {
-        res.setHeader('Cache-Control', 'public, max-age=120');
-        const now = Date.now();
-        if (bestsellersCache && (now - bestsellersCacheTime < 120000)) {
-            return res.json(bestsellersCache);
-        }
-        const sorted = await computeBestsellersList();
-        res.json(sorted);
+        res.setHeader('Cache-Control', 'no-store');
+        const selection = await computePopularRandomSelection(false);
+        res.json(selection.items || []);
     } catch (err) {
-        res.json(bestsellersCache || []);
+        res.json((popularCache && popularCache.items) || []);
     }
 });
 
@@ -1129,7 +1323,8 @@ router.get('/settings', async (req, res) => {
             logoImage: maskSupabaseUrl(r.logoImage || '/api/assets/general/logo.png'),
             aboutImage: maskSupabaseUrl(r.aboutImage || '/api/assets/general/about-img.webp'),
             heroImage: maskSupabaseUrl(r.heroImage || '/api/assets/general/hero-banner.png'),
-            festiveOffer: r.festiveOffer ? normalizeFestiveOffer(r.festiveOffer) : null
+            festiveOffer: r.festiveOffer ? normalizeFestiveOffer(r.festiveOffer) : null,
+            featuredOverride: r.featuredOverride ? normalizeFeaturedOverride(r.featuredOverride) : null
         }));
 
         if (docs.length === 0) {
@@ -1257,9 +1452,17 @@ router.put('/settings/:storeId', checkPin, async (req, res) => {
         if (payload.dabbaNonvegMonthlyOldPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyOldPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyOldPrice); }
         if (payload.dabbaNonvegMonthlyNewPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyNewPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyNewPrice); }
         if (payload.festiveOffer !== undefined) { updates.push(`"festiveOffer" = $${idx++}`); values.push(JSON.stringify(payload.festiveOffer)); }
+        if (payload.featuredOverride !== undefined) {
+            payload.featuredOverride = payload.featuredOverride ? normalizeFeaturedOverride(payload.featuredOverride) : null;
+            updates.push(`"featuredOverride" = $${idx++}`);
+            values.push(JSON.stringify(payload.featuredOverride));
+            popularCache = null;
+            popularCacheTime = 0;
+            popularCacheOverrideActive = null;
+        }
 
         if (updates.length > 0) {
-            const isStoreSpecificOnly = (payload.isOnline !== undefined || payload.schedule !== undefined || payload.offlineReason !== undefined || payload.festiveOffer !== undefined) &&
+            const isStoreSpecificOnly = (payload.isOnline !== undefined || payload.schedule !== undefined || payload.offlineReason !== undefined || payload.festiveOffer !== undefined || payload.featuredOverride !== undefined) &&
                 payload.heroTitle === undefined && payload.heroBadgeText === undefined && payload.aboutStoryText === undefined && payload.perk1Title === undefined;
             
             if (isStoreSpecificOnly) {
