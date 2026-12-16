@@ -46,7 +46,8 @@ function ensureOrderPaymentColumns() {
              ADD COLUMN IF NOT EXISTS "landmark" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "couponCode" TEXT NOT NULL DEFAULT '',
              ADD COLUMN IF NOT EXISTS "gpsLink" TEXT NOT NULL DEFAULT '',
-             ADD COLUMN IF NOT EXISTS "deliveryLocation" TEXT NOT NULL DEFAULT 'cloud'`
+             ADD COLUMN IF NOT EXISTS "deliveryLocation" TEXT NOT NULL DEFAULT 'cloud',
+             ADD COLUMN IF NOT EXISTS "deliveryPaymentBackfilled" BOOLEAN NOT NULL DEFAULT FALSE`
         ).then(() => supabaseDb.query(
             `ALTER TABLE store_settings
              ADD COLUMN IF NOT EXISTS "festiveOffer" JSONB,
@@ -66,12 +67,90 @@ function ensureOrderPaymentColumns() {
              WHERE "paymentCollectedByStore" = TRUE
                AND "amountPaid" = 0
                AND COALESCE(jsonb_array_length("paymentTransactions"), 0) = 0`
+        )).then(() => supabaseDb.query(
+            `UPDATE orders
+             SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
+                 "amountDue" = 0,
+                 "paymentStatus" = 'paid',
+                 "paymentCollectedByStore" = TRUE,
+                 "deliveryPaymentBackfilled" = TRUE,
+                 "paymentTransactions" = CASE
+                     WHEN COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0) - COALESCE("amountPaid", 0) > 0
+                     THEN COALESCE("paymentTransactions", '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                         'amount', GREATEST(0, COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0) - COALESCE("amountPaid", 0)),
+                         'method', COALESCE(NULLIF("paymentMethod", ''), 'cod'),
+                         'note', 'Auto-collected on delivery completion (legacy backfill)',
+                         'source', 'delivery_backfill',
+                         'recordedAt', NOW()
+                     ))
+                     ELSE COALESCE("paymentTransactions", '[]'::jsonb)
+                 END
+             WHERE LOWER(COALESCE(status, '')) = 'delivered'
+               AND "deliveryPaymentBackfilled" = FALSE
+               AND COALESCE("amountRefunded", 0) = 0
+               AND COALESCE("amountPaid", 0) < COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0)`
+        )).then(() => supabaseDb.query(
+            `UPDATE orders
+             SET "deliveryPaymentBackfilled" = TRUE
+             WHERE LOWER(COALESCE(status, '')) = 'delivered'
+               AND "deliveryPaymentBackfilled" = FALSE`
         )).catch(error => {
             orderPaymentColumnsReady = null;
             throw error;
         });
     }
     return orderPaymentColumnsReady;
+}
+
+async function markDeliveredOrderPaymentCollected(orderId, source = 'delivery_auto_collect') {
+    const orderRes = await supabaseDb.query(
+        `SELECT id, "orderId", status, total, subtotal, "finalTotal", "amountPaid", "amountDue", "amountRefunded",
+                "paymentStatus", "paymentMethod", "paymentTransactions", "paymentCollectedByStore"
+         FROM orders
+         WHERE ("orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text)
+         LIMIT 1`,
+        [orderId]
+    );
+    const order = orderRes.rows?.[0];
+    if (!order) return null;
+    if (String(order.status || '').toLowerCase() !== 'delivered') return null;
+    if (Number(order.amountRefunded || 0) > 0) return null;
+
+    const billTotal = Math.max(0, Number(order.finalTotal || order.total || order.subtotal || 0));
+    const alreadyPaid = Math.max(0, Number(order.amountPaid || 0));
+    const remainingDue = Math.max(0, billTotal - alreadyPaid);
+
+    let txs = [];
+    try {
+        txs = Array.isArray(order.paymentTransactions)
+            ? order.paymentTransactions
+            : JSON.parse(order.paymentTransactions || '[]');
+    } catch (_) {
+        txs = [];
+    }
+
+    if (remainingDue > 0) {
+        txs.push({
+            amount: remainingDue,
+            method: String(order.paymentMethod || '').trim() || 'cod',
+            note: 'Auto-collected on delivery completion',
+            source,
+            recordedAt: new Date().toISOString()
+        });
+    }
+
+    await supabaseDb.query(
+        `UPDATE orders
+         SET "amountPaid" = $1,
+             "amountDue" = 0,
+             "paymentStatus" = 'paid',
+             "paymentCollectedByStore" = TRUE,
+             "deliveryPaymentBackfilled" = TRUE,
+             "paymentTransactions" = $2::jsonb
+         WHERE id = $3`,
+        [billTotal, JSON.stringify(txs), order.id]
+    );
+    return { orderId: order.orderId || order.id, billTotal, collectedNow: remainingDue };
 }
 
 function resolveEmailAssetUrl(imgPath) {
@@ -3686,17 +3765,21 @@ router.put('/orders/:id', checkPin, async (req, res) => {
         const updatedAddress = customerAddress || deliveryAddress || address;
         const normalizedRiderEmail = String(riderEmail || '').trim().toLowerCase();
         let previousRider = {};
+        let previousStatus = '';
 
         if (normalizedRiderEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedRiderEmail)) {
             return res.status(400).json({ success: false, error: 'Enter a valid rider email address' });
         }
 
-        if (deliveryBoy !== undefined) {
+        if (deliveryBoy !== undefined || status !== undefined) {
             const previousOrderRes = await supabaseDb.query(
-                `SELECT "deliveryBoy" FROM orders WHERE "orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text LIMIT 1`,
+                `SELECT status, "deliveryBoy" FROM orders WHERE "orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text LIMIT 1`,
                 [id]
             );
-            previousRider = parseDeliveryBoy(previousOrderRes.rows?.[0]?.deliveryBoy);
+            previousStatus = String(previousOrderRes.rows?.[0]?.status || '').toLowerCase();
+            if (deliveryBoy !== undefined) {
+                previousRider = parseDeliveryBoy(previousOrderRes.rows?.[0]?.deliveryBoy);
+            }
         }
 
         if (hasAddressUpdate && orderType !== 'takeaway' && !String(updatedAddress || '').trim()) {
@@ -3803,6 +3886,9 @@ router.put('/orders/:id', checkPin, async (req, res) => {
             if (hasBillUpdate && updateResult.rowCount === 0) {
                 return res.status(409).json({ success: false, error: 'The bill is locked after dispatch' });
             }
+            if (String(status || '').toLowerCase() === 'delivered' && previousStatus !== 'delivered') {
+                await markDeliveredOrderPaymentCollected(id, 'admin_delivery_auto');
+            }
         }
 
         if (deliveryBoy?.name) {
@@ -3883,8 +3969,14 @@ router.put('/orders/:id', checkPin, async (req, res) => {
 
 router.put('/orders/:id/status', checkPin, async (req, res) => {
     try {
+        await ensureOrderPaymentColumns();
         const { status } = req.body;
         const id = req.params.id;
+        const prevRes = await supabaseDb.query(
+            `SELECT status FROM orders WHERE "orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text LIMIT 1`,
+            [id]
+        );
+        const previousStatus = String(prevRes.rows?.[0]?.status || '').toLowerCase();
         const cancelableStatuses = ['pending', 'accepted', 'confirmed', 'preparing'];
         const statusGuard = status === 'cancelled' ? ` AND status = ANY($3::text[])` : '';
         const updateParams = status === 'cancelled' ? [status, id, cancelableStatuses] : [status, id];
@@ -3894,6 +3986,9 @@ router.put('/orders/:id/status', checkPin, async (req, res) => {
         );
         if (status === 'cancelled' && updateResult.rowCount === 0) {
             return res.status(409).json({ success: false, error: 'Only pending or accepted orders can be cancelled before dispatch' });
+        }
+        if (String(status || '').toLowerCase() === 'delivered' && previousStatus !== 'delivered') {
+            await markDeliveredOrderPaymentCollected(id, 'admin_status_auto');
         }
 
         // If status changed, send Real-time Status Update Email (Delivered, Dispatched, Accepted, Cooking, etc.)
@@ -4172,6 +4267,7 @@ router.get('/rider/orders', riderAuth, async (req, res) => {
 
 router.patch('/rider/orders/:id/status', riderAuth, async (req, res) => {
     try {
+        await ensureOrderPaymentColumns();
         const requestedStatus = String(req.body.status || '').toLowerCase();
         const status = requestedStatus === 'out_for_delivery' ? 'dispatched' : requestedStatus;
         if (!['dispatched', 'delivered'].includes(status)) return res.status(400).json({ success: false, error: 'Invalid rider status' });
@@ -4196,6 +4292,9 @@ router.patch('/rider/orders/:id/status', riderAuth, async (req, res) => {
             [status, JSON.stringify(updatedRider), id, currentStatus]
         );
         if (updateResult.rowCount === 0) return res.status(409).json({ success: false, error: 'Order status changed. Refresh before updating delivery.' });
+        if (status === 'delivered') {
+            await markDeliveredOrderPaymentCollected(id, 'rider_delivery_auto');
+        }
         res.json({ success: true, status });
     } catch (err) {
         console.error('Rider order status error:', err);

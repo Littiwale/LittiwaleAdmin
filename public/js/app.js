@@ -2245,11 +2245,9 @@ window.loadFinanceData = function() {
     renderWebsiteRevenue();
 };
 
-function renderWebsiteRevenue() {
+function getFinanceFilteredOrders(timeframe = window.currentRevenueTimeframe || 'daily') {
     const allOrders = window.cachedOrders || [];
     const now = new Date();
-    const timeframe = window.currentRevenueTimeframe || 'daily';
-
     let activePeriodLabel = 'Today';
     let filteredOrders = allOrders;
 
@@ -2271,7 +2269,7 @@ function renderWebsiteRevenue() {
         activePeriodLabel = `Year ${currentYear} (All Months)`;
     } else if (timeframe === 'all') {
         filteredOrders = allOrders;
-        activePeriodLabel = `All Time (Lifetime Orders)`;
+        activePeriodLabel = 'All Time (Lifetime Orders)';
     } else if (timeframe === 'custom' && window.customRevenueFromDate && window.customRevenueToDate) {
         filteredOrders = allOrders.filter(o => {
             if (!o.createdAt) return false;
@@ -2281,10 +2279,143 @@ function renderWebsiteRevenue() {
         activePeriodLabel = `Custom: ${window.customRevenueFromDate.toLocaleDateString([], { month: 'short', day: 'numeric' })} — ${window.customRevenueToDate.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
     }
 
-    // Only count DELIVERED orders towards revenue & completed orders count
-    const deliveredOrders = filteredOrders.filter(o => o.status === 'delivered');
+    const deliveredOrders = filteredOrders.filter(o => String(o.status || '').toLowerCase() === 'delivered');
+    return { activePeriodLabel, filteredOrders, deliveredOrders };
+}
+
+function computeOrderFinanceMetrics(ord) {
+    const itemSubtotal = Number(ord.subtotal || 0);
+    const discount = Number(ord.discount || 0);
+    const netItemTotal = Math.max(0, itemSubtotal - discount);
+    const fallbackFood = ord.finalTotal ? Math.max(0, Number(ord.finalTotal) - Number(ord.deliveryCharge || 0)) : 0;
+    const foodAmount = netItemTotal > 0 ? netItemTotal : fallbackFood;
+    const delFee = Number(ord.deliveryCharge || 0);
+    const grandTotal = Number(ord.finalTotal || (foodAmount + delFee));
+    const recordedPaid = Number(ord.amountPaid || 0);
+    const paid = recordedPaid > 0 ? recordedPaid : (ord.paymentCollectedByStore ? grandTotal : 0);
+    const due = Math.max(0, grandTotal - paid);
+    const txs = Array.isArray(ord.paymentTransactions) ? ord.paymentTransactions : [];
+    const latestMethod = txs.length ? (txs[txs.length - 1].method || ord.paymentMethod || 'cod') : (ord.paymentMethod || 'cod');
+    return { foodAmount, discount, delFee, grandTotal, paid, due, paymentMethodLabel: String(latestMethod).toUpperCase() };
+}
+
+window.openFinanceBreakdownModal = function(metricKey = 'food_revenue') {
+    const isDashboardScope = metricKey === 'dashboard_revenue';
+    const timeframe = isDashboardScope ? 'all' : (window.currentRevenueTimeframe || 'daily');
+    const { activePeriodLabel, deliveredOrders } = getFinanceFilteredOrders(timeframe);
+
+    const METRIC_META = {
+        dashboard_revenue: { title: '💰 Total Revenue Breakdown (All Delivered Orders)', empty: 'No delivered orders recorded yet.' },
+        food_revenue: { title: '💰 Food Revenue (Net) — Order Breakdown', empty: 'No delivered orders in this timeframe.' },
+        delivered_orders: { title: '🛍️ Delivered Orders Breakdown', empty: 'No delivered orders in this timeframe.' },
+        food_aov: { title: '📊 Food Average Order Value (AOV) Breakdown', empty: 'No delivered orders to compute AOV in this timeframe.' },
+        billed_sales: { title: '🛵 Billed Sales & Delivery Fees Breakdown', empty: 'No billed delivered orders in this timeframe.' },
+        payments_received: { title: '✓ Payments Received — Collections Breakdown', empty: 'No customer payments collected in this timeframe.' },
+        outstanding_due: { title: '! Outstanding Due — Unpaid / Partial Bills', empty: 'All delivered bills in this period are 100% settled (₹0 due)!' }
+    };
+    const meta = METRIC_META[metricKey] || METRIC_META.food_revenue;
+
+    let matchingOrders = deliveredOrders;
+    if (metricKey === 'payments_received') {
+        matchingOrders = deliveredOrders.filter(o => computeOrderFinanceMetrics(o).paid > 0);
+    } else if (metricKey === 'outstanding_due') {
+        matchingOrders = deliveredOrders.filter(o => computeOrderFinanceMetrics(o).due > 0);
+    }
+
+    let sumFood = 0, sumDel = 0, sumDiscount = 0, sumGrand = 0, sumPaid = 0, sumDue = 0;
+    matchingOrders.forEach(o => {
+        const m = computeOrderFinanceMetrics(o);
+        sumFood += m.foodAmount;
+        sumDel += m.delFee;
+        sumDiscount += m.discount;
+        sumGrand += m.grandTotal;
+        sumPaid += m.paid;
+        sumDue += m.due;
+    });
+    const avgFood = matchingOrders.length ? Math.round(sumFood / matchingOrders.length) : 0;
+
+    const titleEl = document.getElementById('fin-breakdown-title');
+    const subEl = document.getElementById('fin-breakdown-subtitle');
+    const sumEl = document.getElementById('fin-breakdown-summary');
+    const bodyEl = document.getElementById('fin-breakdown-body');
+    if (!titleEl || !bodyEl) return;
+
+    titleEl.textContent = meta.title;
+    subEl.textContent = `${activePeriodLabel} • ${matchingOrders.length} matching delivered order${matchingOrders.length === 1 ? '' : 's'} (click any row to open full order details)`;
+
+    sumEl.innerHTML = `
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Orders</div><div class="fin-bk-stat-val">${matchingOrders.length}</div></div>
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Food Net (Avg ₹${avgFood})</div><div class="fin-bk-stat-val" style="color:var(--brand-gold);">₹${sumFood.toLocaleString('en-IN')}</div></div>
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Delivery Fees</div><div class="fin-bk-stat-val" style="color:var(--brand-orange);">₹${sumDel.toLocaleString('en-IN')}</div></div>
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Grand Billed</div><div class="fin-bk-stat-val">₹${sumGrand.toLocaleString('en-IN')}</div></div>
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Payments Received</div><div class="fin-bk-stat-val" style="color:#34d399;">₹${sumPaid.toLocaleString('en-IN')}</div></div>
+        <div class="fin-bk-stat"><div class="fin-bk-stat-label">Outstanding Due</div><div class="fin-bk-stat-val" style="color:${sumDue > 0 ? '#fbbf24' : '#94a3b8'};">₹${sumDue.toLocaleString('en-IN')}</div></div>
+    `;
+
+    if (matchingOrders.length === 0) {
+        bodyEl.innerHTML = `
+            <div style="text-align:center; padding:38px 18px; color:var(--text-muted);">
+                <div style="font-size:32px; margin-bottom:8px;">${metricKey === 'outstanding_due' ? '🎉' : '📦'}</div>
+                <div style="font-size:14px; font-weight:700; color:#fff; margin-bottom:4px;">${meta.empty}</div>
+                <div style="font-size:12px;">Period: ${activePeriodLabel}</div>
+            </div>
+        `;
+    } else {
+        bodyEl.innerHTML = `
+            <table class="finance-breakdown-table">
+                <thead>
+                    <tr>
+                        <th>Order ID</th>
+                        <th>Date / Time</th>
+                        <th>Customer & Type</th>
+                        <th>Items Ordered</th>
+                        <th>Food Net</th>
+                        <th>Del. Fee</th>
+                        <th>Grand Total</th>
+                        <th>Paid</th>
+                        <th>Due</th>
+                        <th>Method</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${matchingOrders.map(ord => {
+                        const orderId = ord._id ? String(ord._id).slice(-6).toUpperCase() : String(ord.orderId || 'LW-ORD');
+                        const dateStr = ord.createdAt ? new Date(ord.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'Today';
+                        const itemsStr = (ord.items || []).map(it => `${it.quantity || 1}x ${it.name}`).join(', ') || 'Custom items';
+                        const m = computeOrderFinanceMetrics(ord);
+                        const escId = String(ord._id || ord.orderId || '').replace(/'/g, "\\'");
+                        return `
+                            <tr onclick="window.closeModal('modal-finance-breakdown'); window.openOrderQuickModal('${escId}');" style="cursor:pointer;" title="Click to open order #${orderId}">
+                                <td style="font-family:monospace; font-weight:800; color:var(--brand-orange);">#${orderId}</td>
+                                <td style="font-size:11.5px; color:var(--text-dim); white-space:nowrap;">${dateStr}</td>
+                                <td>
+                                    <div style="font-weight:700; color:#fff;">${ord.customerName || 'Customer'}</div>
+                                    <div style="font-size:11px; color:var(--text-muted);">${ord.customerPhone || 'N/A'} • <span style="color:var(--brand-gold); text-transform:capitalize;">${ord.orderType || 'delivery'}</span></div>
+                                </td>
+                                <td style="max-width:220px; font-size:12px; color:#e2e8f0;">${itemsStr}</td>
+                                <td style="font-weight:800; color:var(--brand-gold); white-space:nowrap;">₹${m.foodAmount.toLocaleString('en-IN')}${m.discount > 0 ? ` <span style="font-size:10px; color:#94a3b8;">(-₹${m.discount})</span>` : ''}</td>
+                                <td style="color:var(--brand-orange); white-space:nowrap;">₹${m.delFee.toLocaleString('en-IN')}</td>
+                                <td style="font-weight:800; color:#fff; white-space:nowrap;">₹${m.grandTotal.toLocaleString('en-IN')}</td>
+                                <td style="color:#34d399; font-weight:700; white-space:nowrap;">₹${m.paid.toLocaleString('en-IN')}</td>
+                                <td style="color:${m.due > 0 ? '#fbbf24' : '#94a3b8'}; font-weight:700; white-space:nowrap;">₹${m.due.toLocaleString('en-IN')}</td>
+                                <td><span class="badge badge-open" style="font-size:10.5px;">${m.paymentMethodLabel}</span></td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        `;
+    }
+
+    window.openModal('modal-finance-breakdown');
+};
+
+function renderWebsiteRevenue() {
+    const allOrders = window.cachedOrders || [];
+    const timeframe = window.currentRevenueTimeframe || 'daily';
+    const { activePeriodLabel, filteredOrders, deliveredOrders } = getFinanceFilteredOrders(timeframe);
     const totalDeliveredOrders = deliveredOrders.length;
-    
+
     let totalFoodRevenue = 0; // Pure Food Item Net Revenue (excl. delivery fee)
     let totalDeliveryFee = 0; // Total Delivery Charges (Paid to Rider)
     let totalGrandSales = 0;  // Delivered bill value
@@ -2292,23 +2423,12 @@ function renderWebsiteRevenue() {
     let totalOutstanding = 0;
 
     deliveredOrders.forEach(o => {
-        const itemSubtotal = Number(o.subtotal || 0);
-        const discount = Number(o.discount || 0);
-        const netItemTotal = Math.max(0, itemSubtotal - discount);
-        
-        // Fallback: if subtotal is missing, derive food amount by subtracting deliveryCharge from finalTotal
-        const fallbackFood = o.finalTotal ? Math.max(0, Number(o.finalTotal) - Number(o.deliveryCharge || 0)) : 0;
-        const foodAmount = netItemTotal > 0 ? netItemTotal : fallbackFood;
-        const delFee = Number(o.deliveryCharge || 0);
-        const billTotal = Number(o.finalTotal || (foodAmount + delFee));
-        const recordedPaid = Number(o.amountPaid || 0);
-        const paid = recordedPaid || (o.paymentCollectedByStore ? billTotal : 0);
-
-        totalFoodRevenue += foodAmount;
-        totalDeliveryFee += delFee;
-        totalGrandSales += billTotal;
-        totalCollected += paid;
-        totalOutstanding += Math.max(0, billTotal - paid);
+        const m = computeOrderFinanceMetrics(o);
+        totalFoodRevenue += m.foodAmount;
+        totalDeliveryFee += m.delFee;
+        totalGrandSales += m.grandTotal;
+        totalCollected += m.paid;
+        totalOutstanding += m.due;
     });
 
     const foodAov = totalDeliveredOrders > 0 ? Math.round(totalFoodRevenue / totalDeliveredOrders) : 0;
@@ -2342,21 +2462,17 @@ function renderWebsiteRevenue() {
     const elWebDue = document.getElementById('fin-website-due');
     if (elWebDue) elWebDue.textContent = `₹${totalOutstanding.toLocaleString('en-IN')}`;
 
-    // Overall Dashboard Total KPI update (shows Today's or Lifetime)
+    // Overall Dashboard Total KPI stays in sync with Total Delivered Orders
+    const allDelivered = allOrders.filter(o => String(o.status || '').toLowerCase() === 'delivered');
     const elDashRev = document.getElementById('kpi-revenue');
     if (elDashRev) {
-        // Compute today's revenue for top dashboard card
-        const todayDelivered = allOrders.filter(o => o.status === 'delivered' && o.createdAt && new Date(o.createdAt).toDateString() === now.toDateString());
-        let todayFood = 0;
-        todayDelivered.forEach(o => {
-            const net = Math.max(0, Number(o.subtotal || 0) - Number(o.discount || 0)) || (o.finalTotal ? Math.max(0, Number(o.finalTotal) - Number(o.deliveryCharge || 0)) : 0);
-            todayFood += net;
-        });
-        elDashRev.textContent = `₹${todayFood.toLocaleString('en-IN')}`;
+        let allFood = 0;
+        allDelivered.forEach(o => { allFood += computeOrderFinanceMetrics(o).foodAmount; });
+        elDashRev.textContent = `₹${allFood.toLocaleString('en-IN')}`;
     }
 
     const elDashOrd = document.getElementById('kpi-orders-count');
-    if (elDashOrd) elDashOrd.textContent = `${allOrders.filter(o => o.status === 'delivered').length} total delivered`;
+    if (elDashOrd) elDashOrd.textContent = `${allDelivered.length} total delivered`;
 
     // Render Detailed Finance Register Table for Filtered Orders
     const finTbody = document.getElementById('finance-tbody');

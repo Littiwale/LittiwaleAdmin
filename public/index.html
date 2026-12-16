@@ -20,7 +20,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
     
     <!-- CSS Stylesheet -->
-    <link rel="stylesheet" href="css/style.css?v=6.8">
+    <link rel="stylesheet" href="css/style.css?v=6.9">
     <link rel="stylesheet" href="css/receipt-printer.css?v=1.1">
 </head>
 <body>
@@ -412,10 +412,11 @@
                     <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));">
                         
                         <!-- Revenue KPI Card -->
-                        <div class="kpi-card" onclick="switchSection('orders-section')" style="cursor:pointer; border:1px solid rgba(245,158,11,0.25);">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('dashboard_revenue')" style="cursor:pointer; border:1px solid rgba(245,158,11,0.25);" title="Click to inspect order-by-order revenue breakdown">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box gold">💰</div>
                                 <span class="kpi-label">Total Revenue</span>
+                                <span class="kpi-drill-hint">Details ↗</span>
                             </div>
                             <div class="kpi-number" id="kpi-revenue" style="color:var(--brand-gold);">₹0</div>
                             <div class="kpi-footer">
@@ -1863,12 +1864,13 @@
                         </div>
                     </div>
 
-                    <!-- 4 Website Revenue KPI Cards -->
+                    <!-- 6 Website Revenue KPI Cards (Clickable Breakdown) -->
                     <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom:24px;">
-                        <div class="kpi-card" style="border:1px solid rgba(245,158,11,0.3);">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('food_revenue')" style="border:1px solid rgba(245,158,11,0.3); cursor:pointer;" title="Click to view Food Revenue order breakdown">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box gold">💰</div>
                                 <span class="kpi-label">Food Revenue (Net)</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-revenue" style="color:var(--brand-gold);">₹0</div>
                             <div class="kpi-footer">
@@ -1877,10 +1879,11 @@
                             </div>
                         </div>
 
-                        <div class="kpi-card">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('delivered_orders')" style="cursor:pointer;" title="Click to view Delivered Orders breakdown">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box green">🛍️</div>
                                 <span class="kpi-label">Delivered Orders</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-orders">0</div>
                             <div class="kpi-footer">
@@ -1889,10 +1892,11 @@
                             </div>
                         </div>
 
-                        <div class="kpi-card">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('food_aov')" style="cursor:pointer;" title="Click to view orders contributing to Food AOV">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box blue">📊</div>
                                 <span class="kpi-label">Food AOV</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-aov">₹0</div>
                             <div class="kpi-footer">
@@ -1900,10 +1904,11 @@
                             </div>
                         </div>
 
-                        <div class="kpi-card">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('billed_sales')" style="cursor:pointer;" title="Click to view Billed Sales & Delivery Fees breakdown">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box orange">🛵</div>
                                 <span class="kpi-label">Billed Sales & Fees</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-gross" style="color:#fff;">₹0</div>
                             <div class="kpi-footer">
@@ -1911,19 +1916,21 @@
                             </div>
                         </div>
 
-                        <div class="kpi-card">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('payments_received')" style="cursor:pointer;" title="Click to view Payments Received breakdown">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box green">✓</div>
                                 <span class="kpi-label">Payments Received</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-collected" style="color:#34d399;">₹0</div>
                             <div class="kpi-footer"><span>Recorded customer collections</span></div>
                         </div>
 
-                        <div class="kpi-card">
+                        <div class="kpi-card kpi-clickable-card" onclick="window.openFinanceBreakdownModal('outstanding_due')" style="cursor:pointer;" title="Click to view Outstanding Due bills">
                             <div class="kpi-header">
                                 <div class="kpi-icon-box orange">!</div>
                                 <span class="kpi-label">Outstanding Due</span>
+                                <span class="kpi-drill-hint">Breakdown ↗</span>
                             </div>
                             <div class="kpi-number" id="fin-website-due" style="color:#fbbf24;">₹0</div>
                             <div class="kpi-footer"><span>Delivered bills not fully paid</span></div>
@@ -3690,6 +3697,24 @@
         </div>
     </div>
 
+    <!-- Finance & Revenue Detailed Breakdown Modal -->
+    <div id="modal-finance-breakdown" class="modal hidden">
+        <div class="modal-content finance-breakdown-modal">
+            <div class="modal-header" style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px;">
+                <div>
+                    <h3 class="modal-title" id="fin-breakdown-title" style="margin-bottom:4px;">💰 Revenue Breakdown</h3>
+                    <p id="fin-breakdown-subtitle" style="font-size:12px; color:var(--text-muted); margin:0;"></p>
+                </div>
+                <button type="button" class="btn btn-secondary" onclick="window.closeModal('modal-finance-breakdown')" style="padding:6px 12px; font-size:13px;">✕</button>
+            </div>
+            <div id="fin-breakdown-summary" class="finance-breakdown-summary"></div>
+            <div id="fin-breakdown-body" class="finance-breakdown-body"></div>
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+                <button type="button" class="btn btn-secondary" onclick="window.closeModal('modal-finance-breakdown')">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Custom Confirmation Modal -->
     <div id="confirm-modal" class="modal hidden">
         <div class="modal-content" style="max-width:400px; text-align:center;">
@@ -3708,6 +3733,6 @@
 
     <!-- Application Controller JS -->
     <script src="js/receipt-printer.js?v=1.2"></script>
-    <script src="js/app.js?v=6.23"></script>
+    <script src="js/app.js?v=6.24"></script>
 </body>
 </html>
