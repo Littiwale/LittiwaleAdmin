@@ -2049,7 +2049,7 @@ async function sendRiderWelcomeEmail(email, name, phone, tempPassword) {
 // LUXURY ORDER EMAIL BUILDER (Zomato/Swiggy Gold Tier UI with Visual Stepper)
 // =========================================================================
 
-function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cleanOrderId, trackingUrl }) {
+function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cleanOrderId, trackingUrl, billUpdated = false }) {
     const norm = String(newStatus || '').toLowerCase();
     const shortId = String(ord.orderId || ord._id || 'LW').toUpperCase();
     const custName = ord.customerName || (ord.customer ? ord.customer.name : 'Valued Customer');
@@ -2105,6 +2105,15 @@ function buildLuxuryOrderEmailHtml({ ord, newStatus, isDelivered, isTakeaway, cl
         headerSub = `Your order has been cancelled. Reason: ${ord.cancelReason || 'Requested by customer / kitchen closure'}.`;
         headerGradient = 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)';
         stepNumber = 0;
+    }
+
+    if (billUpdated && !isDelivered && norm !== 'cancelled') {
+        headerIcon = '🧾';
+        headerTitle = 'ORDER BILL UPDATED';
+        headerSub = isTakeaway
+            ? 'Your order has been switched to Self Pickup with ₹0 delivery fee.'
+            : `Your delivery fee and order bill have been updated (Delivery Fee: ₹${delivery}).`;
+        headerGradient = 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)';
     }
 
     // Step 3 Label depending on mode
@@ -2403,12 +2412,12 @@ async function sendOrderDeliveredThankYouEmail(customerEmail, ord) {
 }
 
 // 5. Send Live Status Update Email to Customer (Kitchen preparing, Out for delivery, etc.)
-async function sendStatusUpdateEmail(customerEmail, ord, newStatus) {
+async function sendStatusUpdateEmail(customerEmail, ord, newStatus, opts = {}) {
     const resendApiKey = process.env.RESEND_API_KEY;
     if (!resendApiKey || !customerEmail || !customerEmail.includes('@')) return;
 
     const normStatus = String(newStatus || '').toLowerCase();
-    if (normStatus === 'delivered') {
+    if (normStatus === 'delivered' && !opts.billUpdated) {
         return sendOrderDeliveredThankYouEmail(customerEmail, ord);
     }
 
@@ -2422,11 +2431,13 @@ async function sendStatusUpdateEmail(customerEmail, ord, newStatus) {
         isDelivered: false,
         isTakeaway,
         cleanOrderId,
-        trackingUrl
+        trackingUrl,
+        billUpdated: Boolean(opts.billUpdated)
     });
 
     let subjectPrefix = 'Order Update';
-    if (normStatus === 'confirmed' || normStatus === 'pending') subjectPrefix = 'Order Confirmed';
+    if (opts.billUpdated && normStatus !== 'cancelled' && normStatus !== 'delivered') subjectPrefix = 'Updated Bill & Delivery Fee';
+    else if (normStatus === 'confirmed' || normStatus === 'pending') subjectPrefix = 'Order Confirmed';
     else if (normStatus === 'accepted') subjectPrefix = isTakeaway ? 'Kitchen Accepted (Takeaway)' : 'Kitchen Accepted';
     else if (normStatus === 'cooking' || normStatus === 'preparing') subjectPrefix = 'Food Sizzling in Kitchen';
     else if (normStatus === 'dispatched') subjectPrefix = isTakeaway ? 'Ready for Pickup' : 'Out for Delivery';
@@ -2454,6 +2465,23 @@ async function sendStatusUpdateEmail(customerEmail, ord, newStatus) {
     }
 }
 
+async function dispatchCustomerOrderEmail(ord, { status, billUpdated = false } = {}) {
+    if (!ord) return;
+    let custEmail = String(ord.customerEmail || ord.email || '').trim().toLowerCase();
+    if (!custEmail && ord.customerPhone) {
+        try {
+            const cleanP = String(ord.customerPhone).replace(/\D/g, '').slice(-10);
+            if (cleanP.length >= 10) {
+                const custRes = await supabaseDb.query(`SELECT email FROM customers WHERE phone = $1 LIMIT 1`, [cleanP]);
+                custEmail = String(custRes.rows?.[0]?.email || '').trim().toLowerCase();
+            }
+        } catch (_) {}
+    }
+    if (custEmail && custEmail.includes('@')) {
+        await sendStatusUpdateEmail(custEmail, ord, status || ord.status || 'accepted', { billUpdated });
+    }
+}
+
 async function sendDeliveryAssignmentEmails(ord, customerEmail, riderEmail, assignmentType) {
     const resendApiKey = process.env.RESEND_API_KEY;
     if (!resendApiKey) return;
@@ -2462,10 +2490,14 @@ async function sendDeliveryAssignmentEmails(ord, customerEmail, riderEmail, assi
     const rider = parseDeliveryBoy(ord.deliveryBoy);
     const address = ord.customerAddress || ord.deliveryAddress || ord.address || 'Address not provided';
     const estimatedTime = ord.estimatedTime || '25-35 mins';
-    const total = Number(ord.finalTotal || ord.total || ord.subtotal || 0);
+    const subtotal = Number(ord.subtotal || 0);
+    const delCharge = String(ord.orderType || '').toLowerCase() === 'takeaway' ? 0 : Number(ord.deliveryCharge || 0);
+    const discount = Number(ord.discount || 0);
+    const total = Number(ord.finalTotal || ord.total || Math.max(0, subtotal - discount + delCharge));
     const due = Number.isFinite(Number(ord.amountDue)) ? Number(ord.amountDue) : total;
+    const billLines = `Food Subtotal: ₹${subtotal}\n${discount > 0 ? `Discount: -₹${discount}\n` : ''}Delivery Fee: ₹${delCharge}\nGrand Total: ₹${total}\nAmount due: ₹${due}`;
     const items = (Array.isArray(ord.items) ? ord.items : [])
-        .map(item => `- ${item.quantity || 1}x ${item.name || 'Food item'}`)
+        .map(item => `- ${item.quantity || 1}x ${formatOrderItemWithOption(item)}`)
         .join('\n') || '- Food items';
     const trackingUrl = `${(process.env.FRONTEND_URL || 'https://littiwale.co.in').replace(/\/+$/, '')}/track.html?id=${encodeURIComponent(ord.orderId || ord._id)}`;
     const riderPortalUrl = (process.env.RIDER_PORTAL_URL || 'https://rider.littiwale.co.in').replace(/\/+$/, '');
@@ -2476,7 +2508,7 @@ async function sendDeliveryAssignmentEmails(ord, customerEmail, riderEmail, assi
         messages.push({
             to: customerEmail,
             subject: `${customerSubject} - Order #${shortId} | Littiwale Barbil`,
-            text: `Hi ${ord.customerName || 'Customer'},\n\n${assignmentType === 'changed' ? 'Your delivery partner has been changed.' : 'A delivery partner has been assigned to your order.'}\n\nOrder: #${shortId}\nDelivery partner: ${rider.name || 'Rider'}\nContact: +91 ${rider.phone || 'N/A'}\nAddress: ${address}\nEstimated delivery: ${estimatedTime}\nAmount due: ₹${due}\n\nTrack your order: ${trackingUrl}\n\n— Team Littiwale Barbil`
+            text: `Hi ${ord.customerName || 'Customer'},\n\n${assignmentType === 'changed' ? 'Your delivery partner has been changed.' : 'A delivery partner has been assigned to your order.'}\n\nOrder: #${shortId}\nDelivery partner: ${rider.name || 'Rider'}\nContact: +91 ${rider.phone || 'N/A'}\nAddress: ${address}\nEstimated delivery: ${estimatedTime}\n\n${billLines}\n\nTrack your order: ${trackingUrl}\n\n— Team Littiwale Barbil`
         });
     }
 
@@ -2484,7 +2516,7 @@ async function sendDeliveryAssignmentEmails(ord, customerEmail, riderEmail, assi
         messages.push({
             to: riderEmail,
             subject: `New Delivery Assignment - Order #${shortId} | Littiwale Barbil`,
-            text: `Hi ${rider.name || 'Rider'},\n\n${assignmentType === 'changed' ? 'This order has been reassigned to you.' : 'A new delivery task has been assigned to you.'}\n\nOrder: #${shortId}\nCustomer: ${ord.customerName || 'Customer'}\nCustomer phone: +91 ${ord.customerPhone || 'N/A'}\nAddress: ${address}${ord.landmark ? ` (Landmark: ${ord.landmark})` : ''}\nEstimated delivery: ${estimatedTime}\n\nItems:\n${items}\n\nTotal order value: ₹${total}\nAmount to collect: ₹${due}\nYour delivery earning: ₹${Number(rider.earning || 0)}\n\nRider portal: ${riderPortalUrl}\nPlease deliver safely and contact the customer before handover.\n\n— Team Littiwale Barbil`
+            text: `Hi ${rider.name || 'Rider'},\n\n${assignmentType === 'changed' ? 'This order has been reassigned to you.' : 'A new delivery task has been assigned to you.'}\n\nOrder: #${shortId}\nCustomer: ${ord.customerName || 'Customer'}\nCustomer phone: +91 ${ord.customerPhone || 'N/A'}\nAddress: ${address}${ord.landmark ? ` (Landmark: ${ord.landmark})` : ''}\nEstimated delivery: ${estimatedTime}\n\nItems:\n${items}\n\nFood subtotal: ₹${subtotal}\nDelivery fee: ₹${delCharge}\nTotal order value: ₹${total}\nAmount to collect: ₹${due}\nYour delivery earning: ₹${Number(rider.earning || 0)}\n\nRider portal: ${riderPortalUrl}\nPlease deliver safely and contact the customer before handover.\n\n— Team Littiwale Barbil`
         });
     }
 
@@ -3548,6 +3580,15 @@ router.post('/orders', async (req, res) => {
                 paymentStatus: 'pending',
                 tempPassword: autoGeneratedTempPassword
             }).catch(err => console.error("Async admin email error:", err));
+
+            // If Admin created the order directly as 'accepted', also send the customer confirmation email (with Subtotal + Delivery Fee breakdown)
+            if (String(payload.status || '').toLowerCase() === 'accepted') {
+                dispatchCustomerOrderEmail({
+                    orderId, _id: orderId, customerName, customerPhone, customerEmail: cleanEmail || customerEmail,
+                    customerAddress, items, total, finalTotal, subtotal,
+                    deliveryCharge, discount, orderType, paymentMethod, paymentMode, status: 'accepted'
+                }, { status: 'accepted' }).catch(err => console.error("Async customer confirm email error:", err));
+            }
         }
 
         // Note: Customer order confirmation email will be sent ONLY when Admin reviews & accepts the order in Admin Panel!
@@ -3815,19 +3856,26 @@ router.put('/orders/:id', checkPin, async (req, res) => {
         const normalizedRiderEmail = String(riderEmail || '').trim().toLowerCase();
         let previousRider = {};
         let previousStatus = '';
+        let prevDeliveryCharge = null;
+        let prevFinalTotal = null;
+        let prevOrderType = '';
 
         if (normalizedRiderEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedRiderEmail)) {
             return res.status(400).json({ success: false, error: 'Enter a valid rider email address' });
         }
 
-        if (deliveryBoy !== undefined || status !== undefined) {
+        if (deliveryBoy !== undefined || status !== undefined || deliveryCharge !== undefined || finalTotal !== undefined || orderType !== undefined) {
             const previousOrderRes = await supabaseDb.query(
-                `SELECT status, "deliveryBoy" FROM orders WHERE "orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text LIMIT 1`,
+                `SELECT status, "deliveryBoy", "deliveryCharge", "finalTotal", "orderType" FROM orders WHERE "orderId"::text = $1::text OR _id::text = $1::text OR id::text = $1::text LIMIT 1`,
                 [id]
             );
-            previousStatus = String(previousOrderRes.rows?.[0]?.status || '').toLowerCase();
+            const prevRow = previousOrderRes.rows?.[0];
+            previousStatus = String(prevRow?.status || '').toLowerCase();
+            prevDeliveryCharge = prevRow ? Number(prevRow.deliveryCharge || 0) : null;
+            prevFinalTotal = prevRow ? Number(prevRow.finalTotal || 0) : null;
+            prevOrderType = String(prevRow?.orderType || '').toLowerCase();
             if (deliveryBoy !== undefined) {
-                previousRider = parseDeliveryBoy(previousOrderRes.rows?.[0]?.deliveryBoy);
+                previousRider = parseDeliveryBoy(prevRow?.deliveryBoy);
             }
         }
 
@@ -3980,8 +4028,13 @@ router.put('/orders/:id', checkPin, async (req, res) => {
             }
         }
 
-        // If status changed, send Real-time Status Update Email (Delivered, Dispatched, Accepted, Cooking, etc.)
-        if (status) {
+        const billChanged =
+            (deliveryCharge !== undefined && prevDeliveryCharge !== null && Number(deliveryCharge) !== prevDeliveryCharge) ||
+            (finalTotal !== undefined && prevFinalTotal !== null && Number(finalTotal) !== prevFinalTotal) ||
+            (orderType !== undefined && prevOrderType && String(orderType).toLowerCase() !== prevOrderType);
+
+        // Send Customer Email on status change OR whenever Delivery Charge / Order Type / Grand Total changes
+        if (status || billChanged) {
             (async () => {
                 try {
                     const orderRes = await supabaseDb.query(
@@ -3990,20 +4043,13 @@ router.put('/orders/:id', checkPin, async (req, res) => {
                     );
                     if (orderRes.rows.length > 0) {
                         const fullOrd = orderRes.rows[0];
-                        let custEmail = fullOrd.customerEmail || fullOrd.email;
-                        if (!custEmail && fullOrd.customerPhone) {
-                            const cleanP = String(fullOrd.customerPhone).replace(/\D/g, '').slice(-10);
-                            const custRes = await supabaseDb.query(`SELECT email FROM customers WHERE phone = $1`, [cleanP]);
-                            if (custRes.rows.length > 0 && custRes.rows[0].email) {
-                                custEmail = custRes.rows[0].email;
-                            }
-                        }
-                        if (custEmail) {
-                            sendStatusUpdateEmail(custEmail, fullOrd, status);
-                        }
+                        await dispatchCustomerOrderEmail(fullOrd, {
+                            status: status || fullOrd.status || previousStatus || 'accepted',
+                            billUpdated: !status && billChanged
+                        });
                     }
                 } catch(e) {
-                    console.warn('Status email check error:', e.message);
+                    console.warn('Status/bill email check error:', e.message);
                 }
             })();
         }
@@ -4040,8 +4086,13 @@ router.put('/orders/:id/status', checkPin, async (req, res) => {
             await markDeliveredOrderPaymentCollected(id, 'admin_status_auto');
         }
 
-        // If status changed, send Real-time Status Update Email (Delivered, Dispatched, Accepted, Cooking, etc.)
-        if (status) {
+        const billChanged =
+            (deliveryCharge !== undefined && prevDeliveryCharge !== null && Number(deliveryCharge) !== prevDeliveryCharge) ||
+            (finalTotal !== undefined && prevFinalTotal !== null && Number(finalTotal) !== prevFinalTotal) ||
+            (orderType !== undefined && prevOrderType && String(orderType).toLowerCase() !== prevOrderType);
+
+        // Send Customer Email on status change OR whenever Delivery Charge / Order Type / Grand Total changes
+        if (status || billChanged) {
             (async () => {
                 try {
                     const orderRes = await supabaseDb.query(
@@ -4050,20 +4101,13 @@ router.put('/orders/:id/status', checkPin, async (req, res) => {
                     );
                     if (orderRes.rows.length > 0) {
                         const fullOrd = orderRes.rows[0];
-                        let custEmail = fullOrd.customerEmail || fullOrd.email;
-                        if (!custEmail && fullOrd.customerPhone) {
-                            const cleanP = String(fullOrd.customerPhone).replace(/\D/g, '').slice(-10);
-                            const custRes = await supabaseDb.query(`SELECT email FROM customers WHERE phone = $1`, [cleanP]);
-                            if (custRes.rows.length > 0 && custRes.rows[0].email) {
-                                custEmail = custRes.rows[0].email;
-                            }
-                        }
-                        if (custEmail) {
-                            sendStatusUpdateEmail(custEmail, fullOrd, status);
-                        }
+                        await dispatchCustomerOrderEmail(fullOrd, {
+                            status: status || fullOrd.status || previousStatus || 'accepted',
+                            billUpdated: !status && billChanged
+                        });
                     }
                 } catch(e) {
-                    console.warn('Status email check error:', e.message);
+                    console.warn('Status/bill email check error:', e.message);
                 }
             })();
         }

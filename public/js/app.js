@@ -1461,6 +1461,81 @@ window.previewQuickDeliveryCharge = function() {
     preview.textContent = `Updated order total: ₹${Math.max(0, subtotal - discount + charge)}`;
 };
 
+window.formatAdminWaBillBreakdown = function(order, overrides = {}) {
+    const isTakeaway = overrides.isTakeaway !== undefined
+        ? Boolean(overrides.isTakeaway)
+        : ['takeaway', 'pickup'].includes(String(order?.orderType || '').toLowerCase());
+    const subtotal = overrides.subtotal !== undefined
+        ? Number(overrides.subtotal || 0)
+        : Number(order?.subtotal || order?.finalTotal || 0);
+    const discount = overrides.discount !== undefined
+        ? Number(overrides.discount || 0)
+        : Number(order?.discount || 0);
+    const delCharge = isTakeaway
+        ? 0
+        : (overrides.deliveryCharge !== undefined ? Number(overrides.deliveryCharge || 0) : Number(order?.deliveryCharge || 0));
+    const finalTotal = overrides.finalTotal !== undefined
+        ? Number(overrides.finalTotal || 0)
+        : Math.max(0, subtotal - discount + delCharge);
+
+    const paymentDetails = window.getStoredOrderPaymentDetails({
+        ...order,
+        finalTotal,
+        total: finalTotal
+    });
+    const paymentNote = paymentDetails.status === 'paid'
+        ? `Paid ₹${paymentDetails.paid} ✅`
+        : paymentDetails.paid > 0
+            ? `₹${paymentDetails.paid} received, ₹${paymentDetails.due} due`
+            : `₹${paymentDetails.due} due (${order?.paymentMethod || 'COD'})`;
+
+    return {
+        isTakeaway,
+        subtotal,
+        discount,
+        delCharge,
+        finalTotal,
+        paymentDetails,
+        paymentNote,
+        text: `*💰 Bill Breakdown:*\n` +
+              `• Food Items Subtotal: ₹${subtotal}\n` +
+              (discount > 0 ? `• Discount: -₹${discount}\n` : '') +
+              (isTakeaway ? `• Delivery Charge: ₹0 (Self Pickup)\n` : `• Delivery Charge: ₹${delCharge}\n`) +
+              `*👉 Grand Total: ₹${finalTotal} (${paymentNote})*`
+    };
+};
+
+window.sendOrderBillUpdateWhatsApp = function(order, updateReasonText = '') {
+    if (!order) return;
+    const targetPhone = order.whatsappPhone || order.customerPhone || '';
+    const cleanPhone = String(targetPhone).replace(/\D/g, '').slice(-10);
+    if (!/^\d{10}$/.test(cleanPhone)) return;
+
+    const shortId = String(order._id || order.orderId || 'ORD').slice(-6).toUpperCase();
+    const custName = order.customerName || 'Customer';
+    const itemsList = (order.items || []).map(it => window.formatAdminWaOrderItem(it)).join('\n') || '• Order Items';
+    const bill = window.formatAdminWaBillBreakdown(order);
+    const baseUrl = typeof window.getFrontendBaseUrl === 'function'
+        ? window.getFrontendBaseUrl()
+        : ((window.cachedStoreSettings && window.cachedStoreSettings[0]?.canonicalUrl) ? window.cachedStoreSettings[0].canonicalUrl.replace(/\/+$/, '') : 'https://littiwale.co.in');
+    const trackingLink = `${baseUrl}/track.html?id=${order._id || order.orderId}`;
+
+    const modeBlock = bill.isTakeaway
+        ? `*📍 Pickup Location:* ${window.CLOUD_KITCHEN_PICKUP_ADDRESS}\n*🗺️ Google Maps Directions:* ${window.CLOUD_KITCHEN_MAP_URL}`
+        : `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'Barbil'}`;
+
+    const msg = `*🧾 ORDER BILL UPDATED — LITTIWALE BARBIL*\n\n` +
+                `Hi *${custName}*,\n` +
+                `Your order *#${shortId}* bill has been updated${updateReasonText ? ` (${updateReasonText})` : ''}.\n\n` +
+                `${modeBlock}\n\n` +
+                `*📋 Order Items:*\n${itemsList}\n\n` +
+                `${bill.text}\n\n` +
+                `*🔴 Live Tracking & Bill:* ${trackingLink}\n\n` +
+                `*— Team Littiwale Barbil*`;
+
+    window.openWhatsAppMessage(`91${cleanPhone}`, msg);
+};
+
 window.saveQuickDeliveryCharge = async function() {
     const orderId = window.currentQuickOrderId;
     const order = (window.cachedOrders || []).find(item => String(item._id) === String(orderId)) ||
@@ -1502,8 +1577,9 @@ window.saveQuickDeliveryCharge = async function() {
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'Could not update delivery charge');
 
-        Object.assign(order, { deliveryCharge, finalTotal, total: finalTotal });
-        window.showAdminToast('Delivery charge and order total updated', 'success');
+        Object.assign(order, { deliveryCharge, finalTotal, total: finalTotal, subtotal });
+        window.showAdminToast('Delivery charge updated! Sending email & opening WhatsApp update.', 'success');
+        window.sendOrderBillUpdateWhatsApp(order, `Delivery Charge: ₹${deliveryCharge}`);
         window.openOrderQuickModal(order._id || order.id);
         window.fetchAndRenderOrders();
     } catch (error) {
@@ -1708,7 +1784,8 @@ window.handleOrderTypeToggleClick = async function(targetType) {
         });
 
         if (res.ok) {
-            window.showAdminToast(isNowTakeaway ? '🛍️ Switched to Takeaway! Delivery fee removed.' : '🛵 Switched to Delivery! Delivery fee added.', 'success');
+            window.showAdminToast(isNowTakeaway ? '🛍️ Switched to Takeaway! Sending updated bill.' : '🛵 Switched to Delivery! Sending updated bill.', 'success');
+            window.sendOrderBillUpdateWhatsApp(ord, isNowTakeaway ? 'Switched to Self Pickup' : `Delivery Charge: ₹${newDelCharge}`);
             // Re-render modal to instantly reflect changes
             window.openOrderQuickModal(ord._id);
             // Re-render orders table
@@ -1817,7 +1894,13 @@ window.confirmQuickOrder = async function(orderId) {
         });
 
         if (res.ok) {
-            order.estimatedTime = estTime;
+            Object.assign(order, {
+                status: 'accepted',
+                deliveryCharge: delCharge,
+                finalTotal: finalTotal,
+                total: finalTotal,
+                estimatedTime: estTime
+            });
             window.showAdminToast(`✅ Order #${String(order._id).slice(-6).toUpperCase()} Confirmed!`, 'success');
             closeModal('order-quick-modal');
             window.fetchAndRenderOrders();
@@ -7962,7 +8045,13 @@ window.confirmOrderAndWhatsApp = async function() {
         });
 
         if (res.ok) {
-            order.estimatedTime = estTime;
+            Object.assign(order, {
+                status: 'accepted',
+                deliveryCharge: delCharge,
+                finalTotal: finalTotal,
+                total: finalTotal,
+                estimatedTime: estTime
+            });
             window.showAdminToast(`✅ Order #${String(order._id).slice(-6).toUpperCase()} Confirmed!`, 'success');
             closeModal('order-confirm-modal');
             window.fetchAndRenderOrders();
@@ -9168,18 +9257,14 @@ window.executeWhatsAppAction = function(actionType) {
             return;
         }
 
-        const payment = window.getStoredOrderPaymentDetails(order);
-        const paymentStatusText = payment.status === 'paid'
-            ? `₹0 (₹${payment.paid} received)`
-            : `₹${payment.due} due (₹${payment.paid} received)`;
-
+        const bill = window.formatAdminWaBillBreakdown(order);
         msg = `🛵 *YOUR FOOD IS ON THE WAY! — LITTIWALE BARBIL*\n\n` +
               `Hi *${custName}*,\n` +
               `Great news! Your order *#${shortId}* has been freshly packed and is out for delivery! 💨\n\n` +
               `*🛵 Delivery Contact:* *${riderName}*\n` +
               `*📞 Phone Number:* +91 ${riderPhone}\n\n` +
-              `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'ADDRESS NOT PROVIDED - CALL CUSTOMER BEFORE DISPATCH'}\n` +
-              `*💰 Amount to Pay:* ${paymentStatusText}\n\n` +
+              `*📍 Delivery Address:* ${order.customerAddress || order.deliveryAddress || order.address || 'ADDRESS NOT PROVIDED - CALL CUSTOMER BEFORE DISPATCH'}\n\n` +
+              `${bill.text}\n\n` +
               `*🔴 Live Track Your Order:* ${trackingLink}\n\n` +
               `For any delivery assistance, please feel free to call our delivery contact directly. Thank you for choosing *Littiwale*! ❤️\n` +
               `*— Team Littiwale Barbil*`;
@@ -10268,13 +10353,22 @@ window.showAdminOrderCreatedShareModal = function(resData, orderMeta) {
         const pinBlock = (isNewCust && pin)
             ? `\n\n🔐 *YOUR LITTIWALE ACCOUNT IS READY!*\n• Website: ${baseUrl}\n• Login Mobile: ${cleanPhone}\n• Login PIN: *${pin}*\n• Login Link: ${loginLink}\n👉 Agli baar aap seedha website par apne mobile number aur is PIN se login karke fast direct order & live track kar sakte hain!`
             : `\n\n👉 Agli baar aap seedha *${baseUrl}* par apna mobile number daalkar directly order & track kar sakte hain!`;
+        const bill = window.formatAdminWaBillBreakdown({
+            ...createdData,
+            orderType: orderMeta.orderType,
+            paymentMethod: orderMeta.paymentMethod,
+            subtotal: orderMeta.subtotal ?? createdData?.subtotal ?? orderMeta.grandTotal,
+            deliveryCharge: orderMeta.deliveryCharge ?? createdData?.deliveryCharge ?? 0,
+            discount: orderMeta.discount ?? createdData?.discount ?? 0,
+            finalTotal: orderMeta.grandTotal
+        });
 
         return `*✅ ORDER CONFIRMED — LITTIWALE BARBIL*\n\n` +
             `Hi *${orderMeta.name}*,\n` +
             `Your order *#${shortId}* is confirmed! 👨‍🍳🔥\n\n` +
             `${locText}\n\n` +
             `*📋 Order Items:*\n${waItems}\n\n` +
-            `*👉 Grand Total:* ₹${orderMeta.grandTotal} (${orderMeta.paymentMethod})\n` +
+            `${bill.text}\n` +
             `*🔴 Live Track Order:* ${trackingLink}` +
             pinBlock +
             `\n\n*— Team Littiwale Barbil*`;
@@ -10429,6 +10523,9 @@ window.submitAdminOrder = async function() {
                     fullAddress,
                     orderType: currentAdminOrderType,
                     paymentMethod: currentAdminOrderPayment,
+                    subtotal,
+                    deliveryCharge,
+                    discount,
                     grandTotal,
                     items: orderPayload.items
                 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'littiwale-admin-pwa-v1.17';
+const CACHE_NAME = 'littiwale-admin-pwa-v1.18';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
