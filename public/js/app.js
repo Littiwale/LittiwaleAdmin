@@ -10563,12 +10563,12 @@ window.showAdminOrderCreatedShareModal = function(resData, orderMeta) {
             ? `\n\n🔐 *YOUR LITTIWALE ACCOUNT IS READY!*\n• Website: ${baseUrl}\n• Login Mobile: ${cleanPhone}\n• Login PIN: *${pin}*\n• Login Link: ${loginLink}\n👉 Agli baar aap seedha website par apne mobile number aur is PIN se login karke fast direct order & live track kar sakte hain!`
             : `\n\n👉 Agli baar aap seedha *${baseUrl}* par apna mobile number daalkar directly order & track kar sakte hain!`;
         const bill = window.formatAdminWaBillBreakdown({
-            ...createdData,
+            ...(resData && typeof resData === 'object' ? resData : {}),
             orderType: orderMeta.orderType,
             paymentMethod: orderMeta.paymentMethod,
-            subtotal: orderMeta.subtotal ?? createdData?.subtotal ?? orderMeta.grandTotal,
-            deliveryCharge: orderMeta.deliveryCharge ?? createdData?.deliveryCharge ?? 0,
-            discount: orderMeta.discount ?? createdData?.discount ?? 0,
+            subtotal: orderMeta.subtotal ?? resData?.subtotal ?? orderMeta.grandTotal,
+            deliveryCharge: orderMeta.deliveryCharge ?? resData?.deliveryCharge ?? 0,
+            discount: orderMeta.discount ?? resData?.discount ?? 0,
             finalTotal: orderMeta.grandTotal
         });
 
