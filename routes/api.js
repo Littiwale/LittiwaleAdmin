@@ -1330,6 +1330,309 @@ router.delete('/announcements/:id', checkPin, async (req, res) => {
 });
 
 // ==========================================
+// CUSTOMER REVIEWS ROUTES (Supabase PostgreSQL)
+// ==========================================
+const DEFAULT_CUSTOMER_REVIEWS_SEED = [
+    {
+        _id: 'seed-rev-01',
+        customerName: 'Saroj Dehury',
+        rating: 5,
+        dishTag: 'Fresh Food & Packaging',
+        reviewText: 'Absolutely loved the food! 😍 The taste was amazing, the quality was excellent, and everything was fresh and delicious. The packaging was neat, and the delivery was also on time. Great experience overall. Highly recommended! ❤️ Will definitely order again.'
+    },
+    {
+        _id: 'seed-rev-02',
+        customerName: 'Simran Sharma',
+        rating: 5,
+        dishTag: 'Chicken Curry • Litti Chokha',
+        reviewText: "This order literally made me emotional! ❤️ One bite of their Chicken Curry with Roti and I instantly got reminded of my mom's cooking. It tastes just like the homemade chicken curry she used to make. And their evergreen Litti Chokha? Pure Bihar vibes! 🥺 The authentic flavours, the homely taste and that comfort food feeling are just unmatched. Litti Wale is bringing a little piece of Bihar to Barbil. Absolutely loved it! Another 5-star experience, without a doubt. ⭐⭐⭐⭐⭐"
+    },
+    {
+        _id: 'seed-rev-03',
+        customerName: 'Jhumarani Biswal',
+        rating: 5,
+        dishTag: 'Great Taste • Surprise Gift',
+        reviewText: 'nice taste, mast, and receive one gift a cake thank uuu so muchhhh'
+    },
+    {
+        _id: 'seed-rev-04',
+        customerName: 'Debajia Bhowmick',
+        rating: 5,
+        dishTag: 'Litti 10/10 • Chicken Champaran 10/10',
+        reviewText: 'I tried lots of items from this outlet, for me: Litti = 10/10, Vada pao = 10/10, Veg / fish thali = 8.5/10, Chicken champaran = 10/10'
+    },
+    {
+        _id: 'seed-rev-05',
+        customerName: 'Supriyo Dey Sarkar',
+        rating: 5,
+        dishTag: 'Authentic Litti Chokha',
+        reviewText: 'Had Litti just a few days back, both litti and chokha were good in taste, as well as the chutney. They were authentic too.'
+    },
+    {
+        _id: 'seed-rev-06',
+        customerName: 'Amit Singh',
+        rating: 5,
+        dishTag: 'Veg Litti Special',
+        reviewText: 'Every bite of litti felt delicious. Great taste 👍 Recommendation for vegetarians — Highly recommend!'
+    },
+    {
+        _id: 'seed-rev-07',
+        customerName: 'Simran Sharma',
+        rating: 5,
+        dishTag: 'Shawarma • Seekh Kebab • Gajar Ka Halwa',
+        reviewText: "I must say, they have the BEST shawarma in Barbil! And if you haven't tried their Seekh Kebab and Chicken Laham yet, you're seriously missing out. The new dishes they've introduced are absolutely amazing, one better than the other! I tried their Shawarma, Chicken Laham and Gajar Ka Halwa together, and OMG, what a combination! Everything was prepared so perfectly. Also, a special thanks to the owner, staff and management for being so thoughtful and for the lovely gifts. Keep serving amazing food and bringing new dishes to Barbil. Lots of love! ❤️"
+    },
+    {
+        _id: 'seed-rev-08',
+        customerName: 'Simran Sharma',
+        rating: 5,
+        dishTag: 'Daily Treat Spot',
+        reviewText: "Best food in Barbil! ❤️✨ I think I've found my little diamond spot! 💎 The food is amazing, the offers are even better, and there's always something delicious to try. Now I know where to go whenever I'm craving good food. This has officially become my daily treat spot! 😍🍽️"
+    },
+    {
+        _id: 'seed-rev-09',
+        customerName: 'Preetam Padhi',
+        rating: 5,
+        dishTag: 'Food Quality & Delivery',
+        reviewText: 'Very tasty food and excellent quality of food material, just loved that. Very nice delivery service too.'
+    },
+    {
+        _id: 'seed-rev-10',
+        customerName: 'Papu',
+        rating: 5,
+        dishTag: 'Fish Curry',
+        reviewText: 'well preparation of Fish curry'
+    },
+    {
+        _id: 'seed-rev-11',
+        customerName: 'Sajan Karua',
+        rating: 5,
+        dishTag: 'Customer Favorite',
+        reviewText: 'Good food happy tummy'
+    },
+    {
+        _id: 'seed-rev-12',
+        customerName: 'Rahul Karmakar',
+        rating: 5,
+        dishTag: 'Great Food',
+        reviewText: 'Food is good 👍'
+    }
+];
+
+let customerReviewsReady;
+function ensureCustomerReviewsTable() {
+    if (!customerReviewsReady) {
+        customerReviewsReady = supabaseDb.query(
+            `CREATE TABLE IF NOT EXISTS customer_reviews (
+                id SERIAL PRIMARY KEY,
+                _id TEXT UNIQUE NOT NULL,
+                "customerName" TEXT NOT NULL,
+                rating INTEGER NOT NULL DEFAULT 5,
+                "reviewText" TEXT NOT NULL,
+                "dishTag" TEXT NOT NULL DEFAULT '',
+                "isActive" BOOLEAN NOT NULL DEFAULT TRUE,
+                "displayOrder" INTEGER NOT NULL DEFAULT 0,
+                "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )`
+        ).then(async () => {
+            const countRes = await supabaseDb.query(`SELECT COUNT(*)::int AS cnt FROM customer_reviews`);
+            const cnt = countRes.rows[0]?.cnt || 0;
+            if (cnt === 0) {
+                const client = await supabaseDb.pool.connect();
+                try {
+                    await client.query('BEGIN');
+                    for (let i = 0; i < DEFAULT_CUSTOMER_REVIEWS_SEED.length; i++) {
+                        const r = DEFAULT_CUSTOMER_REVIEWS_SEED[i];
+                        await client.query(
+                            `INSERT INTO customer_reviews (_id, "customerName", rating, "reviewText", "dishTag", "isActive", "displayOrder")
+                             VALUES ($1, $2, $3, $4, $5, TRUE, $6)
+                             ON CONFLICT (_id) DO NOTHING`,
+                            [r._id, r.customerName, r.rating, r.reviewText, r.dishTag, i]
+                        );
+                    }
+                    await client.query('COMMIT');
+                    console.log(`✅ Seeded ${DEFAULT_CUSTOMER_REVIEWS_SEED.length} genuine customer reviews into Supabase.`);
+                } catch (seedErr) {
+                    await client.query('ROLLBACK');
+                    throw seedErr;
+                } finally {
+                    client.release();
+                }
+            }
+        }).catch(err => {
+            customerReviewsReady = null;
+            console.error('customer_reviews init/seed error:', err.message);
+            throw err;
+        });
+    }
+    return customerReviewsReady;
+}
+
+router.get('/reviews/public', async (req, res) => {
+    res.set({
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+    });
+    try {
+        await ensureCustomerReviewsTable();
+        const result = await supabaseDb.query(
+            `SELECT * FROM customer_reviews WHERE "isActive" = TRUE ORDER BY "displayOrder" ASC, id ASC`
+        );
+        res.json(result.rows);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.get('/reviews', async (req, res) => {
+    res.set({
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+    });
+    try {
+        await ensureCustomerReviewsTable();
+        const result = await supabaseDb.query(
+            `SELECT * FROM customer_reviews ORDER BY "displayOrder" ASC, id ASC`
+        );
+        res.json(result.rows);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/reviews', checkPin, async (req, res) => {
+    try {
+        await ensureCustomerReviewsTable();
+        const customerName = String(req.body.customerName || '').trim();
+        const reviewText = String(req.body.reviewText || '').trim();
+        const dishTag = String(req.body.dishTag || '').trim();
+        const rawRating = parseInt(req.body.rating, 10);
+        const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, rawRating)) : 5;
+        const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : true;
+
+        if (!customerName) {
+            return res.status(400).json({ error: 'Customer name is required' });
+        }
+        if (!reviewText) {
+            return res.status(400).json({ error: 'Review text is required' });
+        }
+
+        const orderRes = await supabaseDb.query(
+            `SELECT COALESCE(MAX("displayOrder"), -1) + 1 AS next_order FROM customer_reviews`
+        );
+        const displayOrder = orderRes.rows[0]?.next_order ?? 0;
+        const _id = `rev-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+        const insertRes = await supabaseDb.query(
+            `INSERT INTO customer_reviews (_id, "customerName", rating, "reviewText", "dishTag", "isActive", "displayOrder")
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING *`,
+            [_id, customerName, rating, reviewText, dishTag, isActive, displayOrder]
+        );
+        res.status(201).json(insertRes.rows[0]);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/reviews/reorder', checkPin, async (req, res) => {
+    try {
+        await ensureCustomerReviewsTable();
+        const orderedIds = Array.isArray(req.body.orderedIds) ? req.body.orderedIds : [];
+        if (orderedIds.length === 0) {
+            return res.status(400).json({ error: 'orderedIds array is required' });
+        }
+        const client = await supabaseDb.pool.connect();
+        try {
+            await client.query('BEGIN');
+            for (let idx = 0; idx < orderedIds.length; idx++) {
+                await client.query(
+                    `UPDATE customer_reviews SET "displayOrder" = $1 WHERE _id = $2`,
+                    [idx, String(orderedIds[idx])]
+                );
+            }
+            await client.query('COMMIT');
+        } catch (txErr) {
+            await client.query('ROLLBACK');
+            throw txErr;
+        } finally {
+            client.release();
+        }
+        res.json({ message: 'Customer reviews order updated' });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/reviews/:id', checkPin, async (req, res) => {
+    try {
+        await ensureCustomerReviewsTable();
+        const existingRes = await supabaseDb.query(
+            `SELECT * FROM customer_reviews WHERE _id = $1`,
+            [req.params.id]
+        );
+        if (existingRes.rows.length === 0) {
+            return res.status(404).json({ error: 'Review not found' });
+        }
+        const existing = existingRes.rows[0];
+
+        const customerName = req.body.customerName !== undefined
+            ? String(req.body.customerName).trim()
+            : existing.customerName;
+        const reviewText = req.body.reviewText !== undefined
+            ? String(req.body.reviewText).trim()
+            : existing.reviewText;
+        const dishTag = req.body.dishTag !== undefined
+            ? String(req.body.dishTag).trim()
+            : existing.dishTag;
+        const parsedRating = req.body.rating !== undefined ? parseInt(req.body.rating, 10) : existing.rating;
+        const rating = Number.isFinite(parsedRating) ? Math.min(5, Math.max(1, parsedRating)) : existing.rating;
+        const isActive = req.body.isActive !== undefined ? Boolean(req.body.isActive) : existing.isActive;
+        const displayOrder = req.body.displayOrder !== undefined && Number.isFinite(Number(req.body.displayOrder))
+            ? Number(req.body.displayOrder)
+            : existing.displayOrder;
+
+        if (!customerName || !reviewText) {
+            return res.status(400).json({ error: 'Customer name and review text cannot be empty' });
+        }
+
+        const updateRes = await supabaseDb.query(
+            `UPDATE customer_reviews
+             SET "customerName" = $1,
+                 rating = $2,
+                 "reviewText" = $3,
+                 "dishTag" = $4,
+                 "isActive" = $5,
+                 "displayOrder" = $6
+             WHERE _id = $7
+             RETURNING *`,
+            [customerName, rating, reviewText, dishTag, isActive, displayOrder, req.params.id]
+        );
+        res.json(updateRes.rows[0]);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.delete('/reviews/:id', checkPin, async (req, res) => {
+    try {
+        await ensureCustomerReviewsTable();
+        const delRes = await supabaseDb.query(
+            `DELETE FROM customer_reviews WHERE _id = $1 RETURNING _id`,
+            [req.params.id]
+        );
+        if (delRes.rows.length === 0) {
+            return res.status(404).json({ error: 'Review not found' });
+        }
+        res.json({ message: 'Customer review deleted' });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ==========================================
 // COUPON ROUTES (Supabase PostgreSQL)
 // ==========================================
 router.get('/coupons', async (req, res) => {

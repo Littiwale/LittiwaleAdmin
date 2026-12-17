@@ -22,6 +22,7 @@ try {
     window.cachedCategories = [];
 }
 window.cachedAnnouncements = [];
+window.cachedCustomerReviews = [];
 window.cachedCoupons = [];
 window.cachedStoreSettings = [];
 
@@ -3533,6 +3534,7 @@ async function apiCallWithProgress(endpoint, method = 'POST', body = null, optio
 }
 
 window.cachedAnnouncements = [];
+window.cachedCustomerReviews = [];
 window.cachedCoupons = [];
 
 window.getFrontendBaseUrl = function() {
@@ -3563,6 +3565,7 @@ async function fetchData() {
         loadCategories(),
         loadMenu(),
         loadAnnouncements(),
+        loadCustomerReviews(),
         loadCoupons(),
         loadStoreSettings(),
         (typeof window.fetchAndRenderOrders === 'function') ? window.fetchAndRenderOrders() : Promise.resolve(),
@@ -5472,6 +5475,211 @@ window.deleteAnnouncement = async function(id) {
     }
 };
 
+// =======================
+// CUSTOMER REVIEWS CONTROLLER (Love from Customers)
+// =======================
+let draggedCustomerReviewIndex = null;
+
+function escapeAdminReviewHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function persistCustomerReviewOrder(orderedIds) {
+    try {
+        await apiCall('/reviews/reorder', 'PUT', { orderedIds });
+        window.showAdminToast('Review display order updated!', 'success');
+    } catch (err) {
+        console.error('Review reorder error:', err);
+        window.showAdminToast('Failed to save review order', 'error');
+        loadCustomerReviews();
+    }
+}
+
+window.moveCustomerReview = async function(index, delta) {
+    const list = window.cachedCustomerReviews || [];
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const moved = list.splice(index, 1)[0];
+    list.splice(targetIdx, 0, moved);
+    renderCustomerReviews();
+    await persistCustomerReviewOrder(list.map(r => r._id));
+};
+
+function renderCustomerReviews() {
+    const container = document.getElementById('reviews-list-container');
+    const countEl = document.getElementById('reviews-total-count');
+    const reviews = window.cachedCustomerReviews || [];
+    if (countEl) countEl.textContent = String(reviews.length);
+    if (!container) return;
+
+    if (reviews.length === 0) {
+        container.innerHTML = '<div style="padding:32px; text-align:center; color:var(--text-muted); border:1px dashed var(--border-color); border-radius:10px;">No customer reviews yet. Add your first review above!</div>';
+        return;
+    }
+
+    container.innerHTML = reviews.map((rev, idx) => {
+        const isLive = rev.isActive !== false;
+        const stars = '★'.repeat(Math.min(5, Math.max(1, Number(rev.rating) || 5)));
+        const safeName = escapeAdminReviewHtml(rev.customerName);
+        const safeTag = escapeAdminReviewHtml(rev.dishTag);
+        const safeText = escapeAdminReviewHtml(rev.reviewText);
+
+        return `
+        <div class="review-cms-card" data-review-index="${idx}" draggable="true" style="display:flex; align-items:flex-start; gap:14px; padding:16px; background:rgba(255,255,255,0.03); border:1px solid ${isLive ? 'rgba(245, 158, 11, 0.28)' : 'var(--border-color)'}; border-radius:12px; opacity:${isLive ? '1' : '0.62'};">
+            <div style="display:flex; flex-direction:column; align-items:center; gap:6px; flex-shrink:0; padding-top:2px;">
+                <span title="Drag to reorder" style="cursor:grab; font-size:18px; color:var(--text-muted); user-select:none; padding:2px 6px;">≡</span>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <button type="button" class="btn btn-secondary" style="padding:2px 7px; font-size:11px; line-height:1.2;" onclick="moveCustomerReview(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="Move Up">↑</button>
+                    <button type="button" class="btn btn-secondary" style="padding:2px 7px; font-size:11px; line-height:1.2;" onclick="moveCustomerReview(${idx}, 1)" ${idx === reviews.length - 1 ? 'disabled' : ''} title="Move Down">↓</button>
+                </div>
+            </div>
+            <div style="flex:1; min-width:0;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <strong style="color:#fff; font-size:15px;">${safeName}</strong>
+                        <span style="color:#f59e0b; font-size:13px; letter-spacing:1px;">${stars}</span>
+                        ${safeTag ? `<span style="font-size:11.5px; color:#fbbf24; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.28); padding:2px 9px; border-radius:999px;">${safeTag}</span>` : ''}
+                    </div>
+                    <span class="badge ${isLive ? 'badge-success' : 'badge-warning'}">${isLive ? 'LIVE' : 'HIDDEN'}</span>
+                </div>
+                <p style="margin:0 0 12px 0; font-size:13.5px; line-height:1.55; color:rgba(255,255,255,0.86); white-space:pre-line;">"${safeText}"</p>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary" style="padding:5px 12px; font-size:12px;" onclick="editCustomerReview('${rev._id}')">✏️ Edit</button>
+                    <button type="button" class="btn btn-secondary" style="padding:5px 12px; font-size:12px;" onclick="toggleCustomerReview('${rev._id}', ${isLive})">${isLive ? '👁️ Hide' : '🚀 Go Live'}</button>
+                    <button type="button" class="btn btn-danger" style="padding:5px 12px; font-size:12px;" onclick="deleteCustomerReview('${rev._id}')">🗑️ Delete</button>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+
+    container.querySelectorAll('.review-cms-card').forEach(card => {
+        card.addEventListener('dragstart', (e) => {
+            draggedCustomerReviewIndex = Number(card.dataset.reviewIndex);
+            card.style.opacity = '0.45';
+            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        });
+        card.addEventListener('dragend', () => {
+            card.style.opacity = '';
+            draggedCustomerReviewIndex = null;
+        });
+        card.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        });
+        card.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            const targetIdx = Number(card.dataset.reviewIndex);
+            if (draggedCustomerReviewIndex === null || draggedCustomerReviewIndex === targetIdx) return;
+            const list = window.cachedCustomerReviews || [];
+            const moved = list.splice(draggedCustomerReviewIndex, 1)[0];
+            list.splice(targetIdx, 0, moved);
+            draggedCustomerReviewIndex = null;
+            renderCustomerReviews();
+            await persistCustomerReviewOrder(list.map(r => r._id));
+        });
+    });
+}
+
+async function loadCustomerReviews() {
+    try {
+        const res = await fetch(`${API_URL}/reviews`, { cache: 'no-store' });
+        const data = await res.json();
+        window.cachedCustomerReviews = Array.isArray(data) ? data : [];
+        renderCustomerReviews();
+    } catch (err) {
+        console.error('Failed to load customer reviews:', err);
+    }
+}
+
+window.editCustomerReview = function(id) {
+    const rev = (window.cachedCustomerReviews || []).find(r => r._id === id);
+    if (!rev) return;
+    document.getElementById('review-edit-id').value = rev._id;
+    document.getElementById('review-customer-name').value = rev.customerName || '';
+    document.getElementById('review-rating').value = String(rev.rating || 5);
+    document.getElementById('review-dish-tag').value = rev.dishTag || '';
+    document.getElementById('review-text').value = rev.reviewText || '';
+    const heading = document.getElementById('review-form-heading');
+    if (heading) heading.innerHTML = '<span>✏️</span> Edit Customer Review';
+    const submitBtn = document.getElementById('review-submit-btn');
+    if (submitBtn) submitBtn.textContent = '💾 Save Changes';
+    const cancelBtn = document.getElementById('review-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    document.getElementById('review-inline-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+window.resetCustomerReviewForm = function() {
+    document.getElementById('review-edit-id').value = '';
+    document.getElementById('review-inline-form')?.reset();
+    const ratingEl = document.getElementById('review-rating');
+    if (ratingEl) ratingEl.value = '5';
+    const heading = document.getElementById('review-form-heading');
+    if (heading) heading.innerHTML = '<span>⭐</span> Add Customer Review';
+    const submitBtn = document.getElementById('review-submit-btn');
+    if (submitBtn) submitBtn.textContent = '⭐ Publish Review';
+    const cancelBtn = document.getElementById('review-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+};
+
+document.getElementById('review-inline-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const editId = document.getElementById('review-edit-id').value.trim();
+    const customerName = document.getElementById('review-customer-name').value.trim();
+    const rating = parseInt(document.getElementById('review-rating').value, 10) || 5;
+    const dishTag = document.getElementById('review-dish-tag').value.trim();
+    const reviewText = document.getElementById('review-text').value.trim();
+
+    if (!customerName || !reviewText) {
+        window.showAdminToast('Please enter both customer name and review text.', 'warning');
+        return;
+    }
+
+    try {
+        if (editId) {
+            await apiCall(`/reviews/${editId}`, 'PUT', { customerName, rating, dishTag, reviewText });
+            window.showAdminToast('Customer review updated!', 'success');
+        } else {
+            await apiCall('/reviews', 'POST', { customerName, rating, dishTag, reviewText, isActive: true });
+            window.showAdminToast('Customer review published!', 'success');
+        }
+        window.resetCustomerReviewForm();
+        await loadCustomerReviews();
+    } catch (err) {
+        console.error(err);
+        window.showAdminToast(err.message || 'Failed to save customer review', 'error');
+    }
+});
+
+window.toggleCustomerReview = async function(id, currentStatus) {
+    try {
+        const newStatus = !currentStatus;
+        await apiCall(`/reviews/${id}`, 'PUT', { isActive: newStatus });
+        await loadCustomerReviews();
+        window.showAdminToast(`Review ${newStatus ? 'is now LIVE on website' : 'is now HIDDEN'}`, newStatus ? 'success' : 'info');
+    } catch (err) {
+        console.error(err);
+        window.showAdminToast('Failed to update review visibility', 'error');
+    }
+};
+
+window.deleteCustomerReview = async function(id) {
+    if (await showConfirm('Delete Customer Review', 'Are you sure you want to delete this customer review?')) {
+        try {
+            await apiCall(`/reviews/${id}`, 'DELETE');
+            await loadCustomerReviews();
+            window.showAdminToast('Customer review deleted', 'success');
+        } catch (err) {
+            console.error(err);
+            window.showAdminToast('Failed to delete customer review', 'error');
+        }
+    }
+};
+
 window.adminFestiveTiers = [];
 
 window.updateFestiveOfferBadge = function() {
@@ -6628,6 +6836,7 @@ window.switchCmsSubTab = function(subTabId) {
         if (typeof fetchCmsAnnouncements === 'function') fetchCmsAnnouncements();
         else if (typeof loadAnnouncements === 'function') loadAnnouncements();
     }
+    if (subTabId === 'reviews-tab') loadCustomerReviews();
     if (subTabId === 'deals-tab') fetchCmsDeals();
     if (subTabId === 'hero-tab') loadHeroCmsSettings();
 };
