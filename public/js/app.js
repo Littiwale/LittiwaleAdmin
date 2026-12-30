@@ -7922,9 +7922,9 @@ window.loadSeoSettings = async function() {
         const descEl = document.getElementById('seo-input-desc');
         const keywordsEl = document.getElementById('seo-input-keywords');
         
-        if (titleEl) titleEl.value = cloud.seoTitle || "Littiwale Barbil | Authentic Litti Chokha, Thalis & Best Cloud Kitchen in Barbil";
-        if (descEl) descEl.value = cloud.seoDescription || "Order authentic wood-fired Litti Chokha, North & South Indian Thalis, Veg & Non-Veg meals online from Littiwale - Barbil's premier cloud kitchen. Fast delivery in Barbil.";
-        if (keywordsEl) keywordsEl.value = cloud.seoKeywords || "littiwale barbil, best restaurant in barbil, litti chokha barbil, online food delivery barbil, cloud kitchen barbil, thali barbil, veg nonveg food barbil, food delivery near me barbil";
+        if (titleEl) titleEl.value = cloud.seoTitle || "Littiwale Barbil | Best Cloud Kitchen & Restaurant — Litti Chokha, Biryani, Thalis & Mutton";
+        if (descEl) descEl.value = cloud.seoDescription || "Order online from Littiwale Barbil Cloud Kitchen & Restaurant: Authentic Bihari Litti Chokha, Chicken Dum Biryani, Veg Biryani, Champaran Mutton, Veg & Non-Veg Thalis, Momos, Pizza & Desserts. Fast delivery across Barbil (11 AM–10:30 PM).";
+        if (keywordsEl) keywordsEl.value = cloud.seoKeywords || "littiwale, litti wale, littiwale barbil, best restaurant in barbil, cloud kitchen barbil, cloud kitchen near me, best food in barbil, biryani in barbil, chicken dum biryani barbil, veg biryani barbil, mutton champaran barbil, mutton thali barbil, veg thali barbil, chicken thali barbil, litti chokha barbil, online food delivery barbil, tiffin service barbil, catering barbil, punjabi para barbil, matkambeda, thakurani, joda";
 
         window.updateSeoPreview();
     } catch(e) {
@@ -7968,9 +7968,9 @@ window.saveSeoSettings = async function(event) {
 };
 
 window.resetSeoDefaults = function() {
-    if (document.getElementById('seo-input-title')) document.getElementById('seo-input-title').value = "Littiwale Barbil | Authentic Litti Chokha, Thalis & Best Cloud Kitchen in Barbil";
-    if (document.getElementById('seo-input-desc')) document.getElementById('seo-input-desc').value = "Order authentic wood-fired Litti Chokha, North & South Indian Thalis, Veg & Non-Veg meals online from Littiwale - Barbil's premier cloud kitchen. Fast delivery in Barbil.";
-    if (document.getElementById('seo-input-keywords')) document.getElementById('seo-input-keywords').value = "littiwale barbil, best restaurant in barbil, litti chokha barbil, online food delivery barbil, cloud kitchen barbil, thali barbil, veg nonveg food barbil, food delivery near me barbil";
+    if (document.getElementById('seo-input-title')) document.getElementById('seo-input-title').value = "Littiwale Barbil | Best Cloud Kitchen & Restaurant — Litti Chokha, Biryani, Thalis & Mutton";
+    if (document.getElementById('seo-input-desc')) document.getElementById('seo-input-desc').value = "Order online from Littiwale Barbil Cloud Kitchen & Restaurant: Authentic Bihari Litti Chokha, Chicken Dum Biryani, Veg Biryani, Champaran Mutton, Veg & Non-Veg Thalis, Momos, Pizza & Desserts. Fast delivery across Barbil (11 AM–10:30 PM).";
+    if (document.getElementById('seo-input-keywords')) document.getElementById('seo-input-keywords').value = "littiwale, litti wale, littiwale barbil, best restaurant in barbil, cloud kitchen barbil, cloud kitchen near me, best food in barbil, biryani in barbil, chicken dum biryani barbil, veg biryani barbil, mutton champaran barbil, mutton thali barbil, veg thali barbil, chicken thali barbil, litti chokha barbil, online food delivery barbil, tiffin service barbil, catering barbil, punjabi para barbil, matkambeda, thakurani, joda";
     window.updateSeoPreview();
     window.showAdminToast('SEO fields reset to recommended high-ranking defaults.', 'info');
 };

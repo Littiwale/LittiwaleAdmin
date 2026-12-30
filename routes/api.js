@@ -51,7 +51,11 @@ function ensureOrderPaymentColumns() {
         ).then(() => supabaseDb.query(
             `ALTER TABLE store_settings
              ADD COLUMN IF NOT EXISTS "festiveOffer" JSONB,
-             ADD COLUMN IF NOT EXISTS "featuredOverride" JSONB`
+             ADD COLUMN IF NOT EXISTS "featuredOverride" JSONB,
+             ADD COLUMN IF NOT EXISTS "seoTitle" TEXT,
+             ADD COLUMN IF NOT EXISTS "seoDescription" TEXT,
+             ADD COLUMN IF NOT EXISTS "seoKeywords" TEXT,
+             ADD COLUMN IF NOT EXISTS "seoOgImage" TEXT`
         )).then(() => supabaseDb.query(
             `UPDATE orders
              SET "amountPaid" = COALESCE(NULLIF("finalTotal", 0), total, subtotal, 0),
@@ -1940,6 +1944,10 @@ router.put('/settings/:storeId', checkPin, async (req, res) => {
         if (payload.maintenanceMessage !== undefined) { updates.push(`"maintenanceMessage" = $${idx++}`); values.push(payload.maintenanceMessage); }
         if (payload.dabbaNonvegMonthlyOldPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyOldPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyOldPrice); }
         if (payload.dabbaNonvegMonthlyNewPrice !== undefined) { updates.push(`"dabbaNonvegMonthlyNewPrice" = $${idx++}`); values.push(payload.dabbaNonvegMonthlyNewPrice); }
+        if (payload.seoTitle !== undefined) { updates.push(`"seoTitle" = $${idx++}`); values.push(payload.seoTitle); }
+        if (payload.seoDescription !== undefined) { updates.push(`"seoDescription" = $${idx++}`); values.push(payload.seoDescription); }
+        if (payload.seoKeywords !== undefined) { updates.push(`"seoKeywords" = $${idx++}`); values.push(payload.seoKeywords); }
+        if (payload.seoOgImage !== undefined) { updates.push(`"seoOgImage" = $${idx++}`); values.push(payload.seoOgImage); }
         if (payload.festiveOffer !== undefined) { updates.push(`"festiveOffer" = $${idx++}`); values.push(JSON.stringify(payload.festiveOffer)); }
         if (payload.featuredOverride !== undefined) {
             payload.featuredOverride = payload.featuredOverride ? normalizeFeaturedOverride(payload.featuredOverride) : null;
@@ -3202,6 +3210,97 @@ router.post('/customer/update-profile', async (req, res) => {
         });
     } catch (err) {
         console.error('Update profile error:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// 5.5 Self-Service Customer Account & Personal Data Deletion
+router.delete('/customer/account', async (req, res) => {
+    try {
+        const body = req.body || {};
+        const authHeader = req.headers.authorization || '';
+        const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+        let decoded = null;
+        if (rawToken) {
+            try {
+                decoded = jwt.verify(rawToken, JWT_SECRET);
+            } catch (_) {
+                return res.status(401).json({ success: false, error: 'Session expired. Please sign in again before deleting your account.' });
+            }
+        }
+
+        const reqId = decoded?.id || body.id || null;
+        const cleanPhone = String(decoded?.phone || body.phone || '').replace(/\D/g, '').slice(-10);
+        const cleanEmail = String(decoded?.email || body.email || '').trim().toLowerCase();
+
+        if (!reqId && !cleanPhone && !cleanEmail) {
+            return res.status(400).json({ success: false, error: 'Customer identity required to delete account.' });
+        }
+
+        let targetCustomer = null;
+        if (reqId) {
+            const r = await supabaseDb.query(`SELECT * FROM customers WHERE id = $1 LIMIT 1`, [reqId]);
+            targetCustomer = r.rows[0] || null;
+        }
+        if (!targetCustomer && cleanEmail) {
+            const r = await supabaseDb.query(`SELECT * FROM customers WHERE LOWER(email) = $1 LIMIT 1`, [cleanEmail]);
+            targetCustomer = r.rows[0] || null;
+        }
+        if (!targetCustomer && cleanPhone.length === 10) {
+            const r = await supabaseDb.query(`SELECT * FROM customers WHERE phone = $1 LIMIT 1`, [cleanPhone]);
+            targetCustomer = r.rows[0] || null;
+        }
+
+        if (!targetCustomer) {
+            return res.status(404).json({ success: false, error: 'Customer account not found' });
+        }
+
+        // Require either verified JWT or matching secondary factor (id + phone/email)
+        if (!decoded) {
+            const idMatches = reqId && String(targetCustomer.id) === String(reqId);
+            const phoneMatches = cleanPhone && String(targetCustomer.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone;
+            const emailMatches = cleanEmail && String(targetCustomer.email || '').trim().toLowerCase() === cleanEmail;
+            const factorCount = [idMatches, phoneMatches, emailMatches].filter(Boolean).length;
+            if (factorCount < 2) {
+                return res.status(403).json({ success: false, error: 'Please verify your mobile/email session before deleting your account.' });
+            }
+        }
+
+        const targetPhone = String(targetCustomer.phone || '').replace(/\D/g, '').slice(-10);
+        const targetEmail = String(targetCustomer.email || '').trim().toLowerCase();
+
+        const client = await supabaseDb.pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query(`DELETE FROM customers WHERE id = $1`, [targetCustomer.id]);
+
+            if (targetPhone.length === 10 || targetEmail) {
+                await client.query(
+                    `UPDATE orders
+                     SET "customerName" = 'Deleted Customer',
+                         "customerEmail" = '',
+                         "customerPhone" = CASE WHEN "customerPhone" = $1 THEN 'DELETED' ELSE "customerPhone" END,
+                         "whatsappPhone" = CASE WHEN "whatsappPhone" = $1 THEN '' ELSE "whatsappPhone" END,
+                         "customerAddress" = CASE WHEN "customerAddress" = 'Takeaway / Store Pickup' THEN "customerAddress" ELSE 'Redacted upon account deletion' END,
+                         landmark = '',
+                         "gpsLink" = ''
+                     WHERE ($1 != '' AND ("customerPhone" = $1 OR "whatsappPhone" = $1))
+                        OR ($2 != '' AND LOWER("customerEmail") = $2)`,
+                    [targetPhone, targetEmail]
+                );
+            }
+            await client.query('COMMIT');
+        } catch (txErr) {
+            await client.query('ROLLBACK');
+            throw txErr;
+        } finally {
+            client.release();
+        }
+
+        res.json({ success: true, message: 'Your account and personal data have been permanently deleted.' });
+    } catch (err) {
+        console.error('Customer account deletion error:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });
