@@ -4249,9 +4249,39 @@ function updateCategoryFilterOptions() {
 function getMenuDietaryPreference(item) {
     const preference = String(item.dietaryPreference || '').toLowerCase();
     if (preference === 'non-veg' || preference === 'nonveg') return 'non-veg';
+    if (preference === 'egg') return 'egg';
     if (preference === 'veg') return 'veg';
     if (item.isNonVeg === true || item.veg === 'nonveg') return 'non-veg';
     return 'veg';
+}
+
+function getAdminDietarySortRank(item) {
+    const pref = getMenuDietaryPreference(item);
+    const nameLower = String(item?.name || '').toLowerCase();
+    if (/\b(chicken|murgh|murg|mutton|goat|keema|fish|machli|prawn|shrimp|laham|seekh|kebab|kabab|shawarma)\b/.test(nameLower) || /non[- ]?veg/.test(nameLower)) {
+        return 2;
+    }
+    if (!nameLower.includes('eggless') && (pref === 'egg' || /\begg\b/.test(nameLower))) {
+        return 1;
+    }
+    if (pref === 'non-veg') return 2;
+    return 0;
+}
+
+function getAdminLowestInStockPrice(item) {
+    const vars = Array.isArray(item?.variants) ? item.variants : [];
+    if (vars.length > 0) {
+        const inStockPrices = vars
+            .filter(v => v && v.isAvailable !== false)
+            .map(v => Number(v.price))
+            .filter(p => Number.isFinite(p) && p >= 0);
+        if (inStockPrices.length) return Math.min(...inStockPrices);
+        const allPrices = vars
+            .map(v => Number(v?.price))
+            .filter(p => Number.isFinite(p) && p >= 0);
+        if (allPrices.length) return Math.min(...allPrices);
+    }
+    return Number(item?.price) || 0;
 }
 
 function getMenuNonVegGroup(item) {
@@ -4357,14 +4387,16 @@ function renderMenuGrid(searchQuery = '') {
             });
 
             sortedSubcategories.forEach(subcategory => {
-                const subcategoryItems = groupedSubcategories[subcategory].sort((a, b) => {
-                    const dietOrderA = getMenuDietaryPreference(a) === 'non-veg' ? 1 : 0;
-                    const dietOrderB = getMenuDietaryPreference(b) === 'non-veg' ? 1 : 0;
-                    return dietOrderA - dietOrderB
-                        || (dietOrderA ? getMenuNonVegGroup(a) - getMenuNonVegGroup(b) : 0)
-                        || (Number(a.price) || 0) - (Number(b.price) || 0)
-                        || String(a.name || '').localeCompare(String(b.name || ''));
-                });
+                const subcategoryItems = groupedSubcategories[subcategory]
+                    .map((item, idx) => ({ item, idx }))
+                    .sort((a, b) => {
+                        const dietDiff = getAdminDietarySortRank(a.item) - getAdminDietarySortRank(b.item);
+                        if (dietDiff !== 0) return dietDiff;
+                        const priceDiff = getAdminLowestInStockPrice(a.item) - getAdminLowestInStockPrice(b.item);
+                        if (priceDiff !== 0) return priceDiff;
+                        return a.idx - b.idx;
+                    })
+                    .map(entry => entry.item);
                 const subcategorySection = document.createElement('div');
                 subcategorySection.style.marginBottom = '20px';
 
